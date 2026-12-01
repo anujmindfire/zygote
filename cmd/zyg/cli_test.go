@@ -335,10 +335,10 @@ func TestCLINestedStepsTree(t *testing.T) {
 
 	r.Step("init") // N: 0
 	parentID := 1
-	r.Step("plan_workflow")                                          // N: 1
-	r.StepWithParent("fetch_data", "sub-worker-1", &parentID)        // N: 2, child of 1
-	r.StepWithParent("process_records", "sub-worker-2", &parentID)   // N: 3, child of 1
-	r.Step("finalize_output")                                        // N: 4
+	r.Step("plan_workflow")                                        // N: 1
+	r.StepWithParent("fetch_data", "sub-worker-1", &parentID)      // N: 2, child of 1
+	r.StepWithParent("process_records", "sub-worker-2", &parentID) // N: 3, child of 1
+	r.Step("finalize_output")                                      // N: 4
 
 	rec := r.Recording()
 	if err := trace.ExportFile(bundlePath, store, rec); err != nil {
@@ -459,8 +459,11 @@ else:
 	if matchRes["status"] != "match" {
 		t.Fatalf("expected status 'match', got: %v", matchRes["status"])
 	}
+	if _, hasSubst := matchRes["substitution"]; hasSubst {
+		t.Fatalf("expected substitution field omitted when --substitute not provided, got: %s", string(outMatch))
+	}
 
-	// B. Replay with substitution -> Effect divergence at step 1
+	// B. Replay with substitution -> Effect divergence at step 1 (--json)
 	substFlag := fmt.Sprintf("0=%s", substFilePath)
 	cmdSubst := exec.Command(zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--substitute", substFlag, "--json")
 	outSubst, err := cmdSubst.CombinedOutput()
@@ -487,6 +490,48 @@ else:
 	}
 	if int(substField["seq"].(float64)) != 0 || int(substField["bytes"].(float64)) != len("Hello, substituted!") {
 		t.Fatalf("unexpected substitution payload: %v", substField)
+	}
+
+	// B2. Replay with substitution in human-readable mode (non-JSON)
+	cmdSubstText := exec.Command(zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--substitute", substFlag)
+	outSubstText, err := cmdSubstText.CombinedOutput()
+	if err == nil || cmdSubstText.ProcessState.ExitCode() != 1 {
+		t.Fatalf("expected exit code 1 in text mode, err=%v, out=%s", err, string(outSubstText))
+	}
+	if !strings.Contains(string(outSubstText), "Substituted effect 0 with") {
+		t.Fatalf("expected substitution notice in text output, got: %s", string(outSubstText))
+	}
+	if !strings.Contains(string(outSubstText), "DIVERGENCE DETECTED [effect-mismatch]") {
+		t.Fatalf("expected divergence notice in text output, got: %s", string(outSubstText))
+	}
+
+	// B3. Replay with substitution on a signed + Zstandard-compressed bundle (--verify-key + --substitute)
+	pub, priv, err := trace.GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubKeyPath := filepath.Join(tmpDir, "whatif.pub")
+	if err := os.WriteFile(pubKeyPath, pub, 0600); err != nil {
+		t.Fatal(err)
+	}
+	signedCompressedPath := filepath.Join(tmpDir, "whatif_signed_zstd.zip")
+	if err := trace.ExportBundle(signedCompressedPath, store, rec, trace.ExportOptions{
+		PrivateKey: priv,
+		Compress:   true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cmdSignedSubst := exec.Command(zyg, "replay", signedCompressedPath, "--agent", "python3 "+agentScriptPath, "--verify-key", pubKeyPath, "--substitute", substFlag, "--json")
+	outSignedSubst, err := cmdSignedSubst.CombinedOutput()
+	if err == nil || cmdSignedSubst.ProcessState.ExitCode() != 1 {
+		t.Fatalf("expected divergence exit code 1 on signed+compressed bundle, err=%v, out=%s", err, string(outSignedSubst))
+	}
+	var signedDivRes map[string]any
+	if err := json.Unmarshal(outSignedSubst, &signedDivRes); err != nil {
+		t.Fatalf("failed to parse json on signed+compressed bundle: %v\noutput: %s", err, string(outSignedSubst))
+	}
+	if signedDivRes["status"] != "diverged" || signedDivRes["class"] != "effect-mismatch" {
+		t.Fatalf("unexpected result on signed+compressed bundle: %v", signedDivRes)
 	}
 
 	// C. Bundle archive must not have been mutated
@@ -538,7 +583,3 @@ else:
 		t.Fatalf("unexpected error message: %s", string(outMissingFile))
 	}
 }
-
-
-
-

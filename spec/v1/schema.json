@@ -129,6 +129,12 @@
           },
           "value": {
             "type": "string"
+          },
+          "chunks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       }

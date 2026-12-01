@@ -1,3 +1,4 @@
+// Package main provides the CLI for Zygote.
 package main
 
 import (
@@ -54,6 +55,7 @@ var replayCmd = &cobra.Command{
 		}
 
 		var subst *trace.Substitution
+		var substFile string
 		if replaySubstitute != "" {
 			parts := strings.SplitN(replaySubstitute, "=", 2)
 			if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
@@ -77,7 +79,8 @@ var replayCmd = &cobra.Command{
 				os.Exit(2)
 			}
 
-			val, err := os.ReadFile(parts[1])
+			substFile = parts[1]
+			val, err := os.ReadFile(substFile) //nolint:gosec
 			if err != nil {
 				if replayJSON {
 					fmt.Printf(`{"status":"error","message":%q}`+"\n", fmt.Sprintf("error reading substitution file: %v", err))
@@ -135,6 +138,9 @@ var replayCmd = &cobra.Command{
 			substOut = &substitutionOutput{
 				Seq:   subst.Seq,
 				Bytes: len(subst.Value),
+			}
+			if !replayJSON {
+				fmt.Printf("Substituted effect %d with %d bytes from %s\n", subst.Seq, len(subst.Value), substFile)
 			}
 		}
 

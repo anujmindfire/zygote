@@ -478,11 +478,11 @@ func TestNestedSteps_ReplayVerification(t *testing.T) {
 
 	r.Step("init") // N: 0
 	parentID := 1
-	r.Step("plan")                                                        // N: 1
+	r.Step("plan") // N: 1
 	_ = r.World().WriteFile("sub.txt", []byte("sub-data"), 0644)
-	r.StepWithParent("sub-search", "subagent-1", &parentID)              // N: 2
+	r.StepWithParent("sub-search", "subagent-1", &parentID) // N: 2
 	_ = r.World().WriteFile("final.txt", []byte("final-data"), 0644)
-	r.Step("finish")                                                     // N: 3
+	r.Step("finish") // N: 3
 
 	rec := r.Recording()
 	tmpDir := t.TempDir()
@@ -634,6 +634,19 @@ func TestWhatIfReplay_WorldDivergence(t *testing.T) {
 		t.Fatalf("expected divergence at step 2, got %d", divErr.Step)
 	}
 
+	// Verify streaming chunks were dropped on the substituted entry in replayer,
+	// while the original in-memory bundle recording remains untouched.
+	replayerEntries := replayer.Replayer().ActorEntries("")
+	if len(replayerEntries) != 2 || replayerEntries[1].Chunks != nil {
+		t.Fatalf("expected replayer effect 1 chunks to be nil after substitution, got %+v", replayerEntries)
+	}
+	if string(bundle.Recording.Effects[1].Value) != "streaming step-1-code" {
+		t.Fatalf("original in-memory bundle effect value was mutated: %q", string(bundle.Recording.Effects[1].Value))
+	}
+	if len(bundle.Recording.Effects[1].Chunks) != 2 {
+		t.Fatalf("original in-memory bundle effect chunks were mutated: %+v", bundle.Recording.Effects[1].Chunks)
+	}
+
 	// Verify original bundle on disk was untouched
 	bundleBytesAfter, err := os.ReadFile(bundlePath)
 	if err != nil {
@@ -686,6 +699,52 @@ func TestWhatIfReplay_EffectMismatch(t *testing.T) {
 	}
 }
 
+func TestWhatIfReplay_ExhaustedAfterSubstitution(t *testing.T) {
+	store1 := vfs.NewMemStore()
+	r := trace.Record(store1)
+	r.Step("init")
+	_, _ = r.Recorder().Record("model", "prompt-0", func() ([]byte, error) {
+		return []byte("original"), nil
+	})
+	r.Step("step1")
+
+	rec := r.Recording()
+	store2 := vfs.NewMemStore()
+	bundle := trace.Bundle{Recording: rec, Store: store2}
+
+	subst := &trace.Substitution{
+		Seq:   0,
+		Value: []byte("need-more-info"),
+	}
+	replayer, err := trace.ReplayWithSubstitution(store2, &bundle, subst)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Effect 0 returns substituted value
+	val, err := replayer.Replayer().Replay("model", "prompt-0")
+	if err != nil || string(val) != "need-more-info" {
+		t.Fatalf("expected substituted value, got %q (err: %v)", string(val), err)
+	}
+
+	// Agent now asks for an unrecorded effect — replay must remain pure (PR-1) and report exhausted
+	_, err = replayer.Replayer().Replay("tool:search", "extra-query")
+	if err == nil {
+		t.Fatal("expected exhausted divergence when agent requests unrecorded effect after substitution")
+	}
+
+	var divErr *journal.DivergenceError
+	if !errors.As(err, &divErr) {
+		t.Fatalf("expected DivergenceError, got %T", err)
+	}
+	if divErr.Class != journal.ClassExhausted {
+		t.Fatalf("expected ClassExhausted, got %v", divErr.Class)
+	}
+	if divErr.Step != 1 {
+		t.Fatalf("expected step 1, got %d", divErr.Step)
+	}
+}
+
 func TestWhatIfReplay_InvalidSequenceFailClosed(t *testing.T) {
 	store1 := vfs.NewMemStore()
 	r := trace.Record(store1)
@@ -707,7 +766,3 @@ func TestWhatIfReplay_InvalidSequenceFailClosed(t *testing.T) {
 		t.Fatalf("unexpected error message: %v", err)
 	}
 }
-
-
-
-

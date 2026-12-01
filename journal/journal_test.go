@@ -406,4 +406,3 @@ func TestReplayer_Substitute(t *testing.T) {
 		t.Fatal("expected error substituting non-existent sequence number")
 	}
 }
-

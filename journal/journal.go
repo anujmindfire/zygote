@@ -183,17 +183,20 @@ type Replayer struct {
 
 // NewReplayer initializes a replayer with a pre-recorded log.
 func NewReplayer(entries []Entry) *Replayer {
+	cloned := make([]Entry, len(entries))
+	copy(cloned, entries)
+
 	r := &Replayer{
-		entries:      entries,
+		entries:      cloned,
 		actorStreams: make(map[string][]Entry),
 		actorPos:     make(map[string]int),
-		schedule:     make([]string, len(entries)),
+		schedule:     make([]string, len(cloned)),
 		wakeCh:       make(chan struct{}),
 		mode:         SchedulerStrict,
 		timeout:      5 * time.Second,
 	}
 
-	for i, e := range entries {
+	for i, e := range cloned {
 		norm := normalizeActor(e.Actor)
 		r.actorStreams[norm] = append(r.actorStreams[norm], e)
 		r.schedule[i] = norm
@@ -216,10 +219,12 @@ func (r *Replayer) Substitute(seq int, val []byte) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	valCopy := append([]byte(nil), val...)
+
 	found := false
 	for i := range r.entries {
 		if r.entries[i].Seq == seq {
-			r.entries[i].Value = val
+			r.entries[i].Value = valCopy
 			r.entries[i].Chunks = nil
 			found = true
 			break
@@ -232,7 +237,7 @@ func (r *Replayer) Substitute(seq int, val []byte) error {
 	for actor, stream := range r.actorStreams {
 		for i := range stream {
 			if stream[i].Seq == seq {
-				stream[i].Value = val
+				stream[i].Value = valCopy
 				stream[i].Chunks = nil
 				r.actorStreams[actor] = stream
 				break
