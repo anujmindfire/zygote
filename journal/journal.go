@@ -81,6 +81,35 @@ func (r *Recorder) RecordWithActor(actor, op, key string, fn func() ([]byte, err
 	return val, nil
 }
 
+// RecordWithChunks invokes the function and logs the result along with streaming chunk metadata (FR-2.8).
+func (r *Recorder) RecordWithChunks(actor, op, key string, chunks [][]byte, fn func() ([]byte, error)) ([]byte, error) {
+	val, err := fn()
+	if err != nil {
+		return nil, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	norm := normalizeActor(actor)
+	actorSeq := r.actorSeqs[norm]
+	r.actorSeqs[norm]++
+
+	entry := Entry{
+		Seq:      r.seq,
+		Actor:    actor,
+		ActorSeq: actorSeq,
+		Op:       op,
+		Key:      key,
+		Value:    val,
+		Chunks:   chunks,
+	}
+	r.entries = append(r.entries, entry)
+	r.seq++
+
+	return val, nil
+}
+
 // Entries returns a copy of the recorded effect log.
 func (r *Recorder) Entries() []Entry {
 	r.mu.Lock()
@@ -178,6 +207,40 @@ func (r *Replayer) SetStep(step int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.step = step
+}
+
+// Substitute replaces the recorded value for the effect with sequence seq in memory (FR-5.7).
+// If the effect had streaming chunks (FR-2.8), they are dropped.
+// Returns an error if the sequence number is not found.
+func (r *Replayer) Substitute(seq int, val []byte) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	found := false
+	for i := range r.entries {
+		if r.entries[i].Seq == seq {
+			r.entries[i].Value = val
+			r.entries[i].Chunks = nil
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("effect sequence %d not found in journal", seq)
+	}
+
+	for actor, stream := range r.actorStreams {
+		for i := range stream {
+			if stream[i].Seq == seq {
+				stream[i].Value = val
+				stream[i].Chunks = nil
+				r.actorStreams[actor] = stream
+				break
+			}
+		}
+	}
+
+	return nil
 }
 
 // SetSchedulerMode sets the replay scheduler mode (Strict or Relaxed).

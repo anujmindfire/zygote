@@ -1,4 +1,3 @@
-// Package main provides the CLI for Zygote.
 package main
 
 import (
@@ -8,25 +7,40 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
 
 	"github.com/mindfire/zygote/harness"
 	"github.com/mindfire/zygote/journal"
 	"github.com/mindfire/zygote/trace"
 	"github.com/mindfire/zygote/vfs"
-	"github.com/spf13/cobra"
 )
 
 var (
-	replayAgent     string
-	replayJSON      bool
-	replayVerifyKey string
+	replayAgent      string
+	replayJSON       bool
+	replayVerifyKey  string
+	replaySubstitute string
 )
 
+type substitutionOutput struct {
+	Seq   int `json:"seq"`
+	Bytes int `json:"bytes"`
+}
+
 type divergenceOutput struct {
-	Status  string `json:"status"`
-	Class   string `json:"class"`
-	Step    int    `json:"step"`
-	Message string `json:"message"`
+	Status       string              `json:"status"`
+	Class        string              `json:"class"`
+	Step         int                 `json:"step"`
+	Message      string              `json:"message"`
+	Substitution *substitutionOutput `json:"substitution,omitempty"`
+}
+
+type matchOutput struct {
+	Status       string              `json:"status"`
+	Substitution *substitutionOutput `json:"substitution,omitempty"`
 }
 
 var replayCmd = &cobra.Command{
@@ -37,6 +51,46 @@ var replayCmd = &cobra.Command{
 		if replayAgent == "" {
 			fmt.Fprintln(os.Stderr, "Error: --agent is required")
 			os.Exit(3)
+		}
+
+		var subst *trace.Substitution
+		if replaySubstitute != "" {
+			parts := strings.SplitN(replaySubstitute, "=", 2)
+			if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+				err := errors.New("invalid --substitute format: expected <seq>=<file>")
+				if replayJSON {
+					fmt.Printf(`{"status":"error","message":%q}`+"\n", err.Error())
+				} else {
+					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				}
+				os.Exit(2)
+			}
+
+			seq, err := strconv.Atoi(parts[0])
+			if err != nil || seq < 0 {
+				err := fmt.Errorf("invalid effect sequence number: %s", parts[0])
+				if replayJSON {
+					fmt.Printf(`{"status":"error","message":%q}`+"\n", err.Error())
+				} else {
+					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				}
+				os.Exit(2)
+			}
+
+			val, err := os.ReadFile(parts[1])
+			if err != nil {
+				if replayJSON {
+					fmt.Printf(`{"status":"error","message":%q}`+"\n", fmt.Sprintf("error reading substitution file: %v", err))
+				} else {
+					fmt.Fprintf(os.Stderr, "Error reading substitution file: %v\n", err)
+				}
+				os.Exit(2)
+			}
+
+			subst = &trace.Substitution{
+				Seq:   seq,
+				Value: val,
+			}
 		}
 
 		bundlePath := args[0]
@@ -66,7 +120,7 @@ var replayCmd = &cobra.Command{
 			os.Exit(2) // bundle invalid
 		}
 
-		r, err := trace.Replay(store, &bundle)
+		r, err := trace.ReplayWithSubstitution(store, &bundle, subst)
 		if err != nil {
 			if replayJSON {
 				fmt.Printf(`{"status":"error","message":%q}`+"\n", err.Error())
@@ -74,6 +128,14 @@ var replayCmd = &cobra.Command{
 				fmt.Fprintf(os.Stderr, "Error initializing replay: %v\n", err)
 			}
 			os.Exit(2)
+		}
+
+		var substOut *substitutionOutput
+		if subst != nil {
+			substOut = &substitutionOutput{
+				Seq:   subst.Seq,
+				Bytes: len(subst.Value),
+			}
 		}
 
 		ctx, cancel := context.WithCancel(context.Background())
@@ -110,10 +172,11 @@ var replayCmd = &cobra.Command{
 			if errors.As(srvErr, &divErr) {
 				if replayJSON {
 					out := divergenceOutput{
-						Status:  "diverged",
-						Class:   string(divErr.Class),
-						Step:    divErr.Step,
-						Message: divErr.Message,
+						Status:       "diverged",
+						Class:        string(divErr.Class),
+						Step:         divErr.Step,
+						Message:      divErr.Message,
+						Substitution: substOut,
 					}
 					b, _ := json.Marshal(out)
 					fmt.Println(string(b))
@@ -140,7 +203,12 @@ var replayCmd = &cobra.Command{
 		}
 
 		if replayJSON {
-			fmt.Println(`{"status": "match"}`)
+			out := matchOutput{
+				Status:       "match",
+				Substitution: substOut,
+			}
+			b, _ := json.Marshal(out)
+			fmt.Println(string(b))
 		} else {
 			fmt.Println("Replay matched all steps perfectly.")
 		}
@@ -151,5 +219,6 @@ func init() {
 	replayCmd.Flags().StringVar(&replayAgent, "agent", "", "Agent command to run")
 	replayCmd.Flags().BoolVar(&replayJSON, "json", false, "Output machine-readable JSON")
 	replayCmd.Flags().StringVar(&replayVerifyKey, "verify-key", "", "Public key file to verify bundle signature")
+	replayCmd.Flags().StringVar(&replaySubstitute, "substitute", "", "Substitute an effect value: <seq>=<file>")
 	rootCmd.AddCommand(replayCmd)
 }

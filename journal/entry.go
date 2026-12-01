@@ -10,8 +10,9 @@ type Entry struct {
 	Actor    string `json:"actor,omitempty"`
 	ActorSeq int    `json:"actor_seq,omitempty"`
 	Op       string `json:"op"`  // e.g., "model", "clock", "tool:<name>", "http"
-	Key      string `json:"key"` // request identity within the category
-	Value    []byte `json:"value"`
+	Key      string   `json:"key"` // request identity within the category
+	Value    []byte   `json:"value"`
+	Chunks   [][]byte `json:"chunks,omitempty"` // streaming chunks metadata (FR-2.8)
 }
 
 // DivergenceClass represents the taxonomy of divergence defined in SRS §8.4.

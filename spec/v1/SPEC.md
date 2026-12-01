@@ -306,6 +306,13 @@ In multi-agent and multi-threaded agent systems, concurrent actors submit non-de
 2. **Recorded Interleaving Schedule:** The global effect log preserves the exact interleaving order `seq` (0, 1, 2...).
 3. **Deterministic Replay Scheduler:** When multiple actors issue concurrent requests during replay, the scheduler substitutes effects according to the recorded interleaving schedule, ensuring deterministic replay regardless of thread timing variations.
 
+### 5.2 What-If Replay with Effect Substitution (FR-5.7)
+What-if replay allows evaluating alternate agent behavior by substituting an effect value in memory (`zyg replay <bundle> --substitute <seq>=<file>`):
+1. **In-Memory Only:** The substitution occurs strictly in memory during replay. The original bundle archive and storage objects are never mutated (PR-2).
+2. **Streaming Chunk Invalidation:** If the original effect had streaming chunks (FR-2.8), they are cleared for the substituted value.
+3. **Purity Preservation:** Replay stays pure (PR-1, FR-5.4) with zero model or network calls. Steps before the substituted effect must match. Divergence downstream is reported at the exact step where world hash or effect sequence differs.
+4. **Stable Schema:** Replay machine-readable JSON output (`--json`) includes substitution details (`seq` and `bytes`) while keeping the schema backwards-compatible and stable (FR-5.6).
+
 ---
 
 ## 6. Divergence Taxonomy & Semantics

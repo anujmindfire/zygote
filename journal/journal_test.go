@@ -356,3 +356,54 @@ func TestReplay_InterleavedTimeout(t *testing.T) {
 		t.Fatalf("Expected ClassEffectMismatch, got %v", divErr.Class)
 	}
 }
+
+func TestReplayer_Substitute(t *testing.T) {
+	rec := journal.NewRecorder()
+	chunks := [][]byte{[]byte("streaming "), []byte("chunk")}
+	_, err := rec.RecordWithChunks("worker-1", "model", "prompt", chunks, func() ([]byte, error) {
+		return []byte("streaming chunk"), nil
+	})
+	if err != nil {
+		t.Fatalf("RecordWithChunks failed: %v", err)
+	}
+
+	entries := rec.Entries()
+	if len(entries) != 1 || len(entries[0].Chunks) != 2 {
+		t.Fatalf("expected 1 entry with 2 chunks, got %+v", entries)
+	}
+
+	replayer := journal.NewReplayer(entries)
+
+	// Substitute with replacement value
+	substVal := []byte("what-if replacement")
+	if err := replayer.Substitute(0, substVal); err != nil {
+		t.Fatalf("Substitute failed: %v", err)
+	}
+
+	// Verify streaming chunks are dropped (FR-2.8, FR-5.7)
+	actorEntries := replayer.ActorEntries("worker-1")
+	if len(actorEntries) != 1 {
+		t.Fatalf("expected 1 entry, got %d", len(actorEntries))
+	}
+	if actorEntries[0].Chunks != nil {
+		t.Fatalf("expected chunks to be nil after substitution, got %v", actorEntries[0].Chunks)
+	}
+	if string(actorEntries[0].Value) != "what-if replacement" {
+		t.Fatalf("expected substituted value, got %s", string(actorEntries[0].Value))
+	}
+
+	// Replay and verify returned value is substituted
+	val, err := replayer.ReplayWithActor("worker-1", "model", "prompt")
+	if err != nil {
+		t.Fatalf("ReplayWithActor failed: %v", err)
+	}
+	if string(val) != "what-if replacement" {
+		t.Fatalf("expected %q, got %q", "what-if replacement", string(val))
+	}
+
+	// Non-existent sequence number fails closed
+	if err := replayer.Substitute(999, []byte("fail")); err == nil {
+		t.Fatal("expected error substituting non-existent sequence number")
+	}
+}
+
