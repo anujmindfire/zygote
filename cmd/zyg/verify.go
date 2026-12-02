@@ -26,6 +26,7 @@ var (
 	verifyApprovals string
 	verifyApprove   []string
 	verifyReason    string
+	verifyMarkdown  string
 )
 
 type recordingResult struct {
@@ -33,6 +34,7 @@ type recordingResult struct {
 	Verdict        string `json:"verdict"`
 	Class          string `json:"class,omitempty"`
 	Step           *int   `json:"step,omitempty"`
+	StepName       string `json:"step_name,omitempty"`
 	Message        string `json:"message,omitempty"`
 	ApprovalReason string `json:"approval_reason,omitempty"`
 	DurationMs     int64  `json:"duration_ms"`
@@ -105,6 +107,7 @@ func toRecordingResult(name string, o replayOutcome, elapsed time.Duration) reco
 		step := o.Divergence.Step
 		res.Class = string(o.Divergence.Class)
 		res.Step = &step
+		res.StepName = o.StepName
 		res.Message = o.Divergence.Message
 	case verdictInvalid, verdictError:
 		res.Message = o.errMessage()
@@ -183,44 +186,85 @@ func approveRecordings(path string, entries []approval, results []recordingResul
 	return true
 }
 
+// earlyFail writes the markdown report (when requested) for a run that stopped before replaying and returns code.
+func earlyFail(code int, msg string, warnings []approvalWarning) int {
+	if warnings == nil {
+		warnings = []approvalWarning{}
+	}
+	rep := verifyReport{SchemaVersion: verifySchemaVersion, Corpus: verifyCorpus, ExitCode: code, Recordings: []recordingResult{}, Warnings: warnings}
+	writeVerifyMarkdown(rep, msg)
+	return code
+}
+
+// archiveCorpus opens a corpus given as one file: a multi-run archive (one recording per run, named by run)
+// or a single-run bundle (one recording named by its file name). An unreadable file is one invalid recording.
+func archiveCorpus(path, agentCmd string, timeout time.Duration) ([]string, func(string) replayOutcome) {
+	base := filepath.Base(path)
+	a, err := openArchive(path)
+	if err != nil {
+		o := failedReplay(verdictInvalid, stageImport, err)
+		return []string{base}, func(string) replayOutcome { return o }
+	}
+	names := a.Runs()
+	if !a.Multi() {
+		names = []string{base}
+	}
+	return names, func(name string) replayOutcome {
+		if !a.Multi() {
+			name = ""
+		}
+		return replayRun(context.Background(), a, name, agentCmd, timeout)
+	}
+}
+
 func runVerify() int {
 	if verifyAgent == "" {
 		fmt.Fprintln(os.Stderr, "Error: --agent is required")
-		return 3
+		return earlyFail(3, "--agent is required", nil)
 	}
 	if verifyCorpus == "" {
 		fmt.Fprintln(os.Stderr, "Error: --corpus is required")
-		return 3
+		return earlyFail(3, "--corpus is required", nil)
 	}
 	if len(verifyApprove) > 0 && strings.TrimSpace(verifyReason) == "" {
 		fmt.Fprintln(os.Stderr, "Error: --reason is required with --approve")
-		return 3
+		return earlyFail(3, "--reason is required with --approve", nil)
 	}
 
+	corpusInfo, statErr := os.Stat(verifyCorpus)
+	fileCorpus := statErr == nil && !corpusInfo.IsDir()
 	approvalsPath := verifyApprovals
 	if approvalsPath == "" {
-		approvalsPath = defaultApprovalsPath(verifyCorpus)
+		approvalsPath = corpusApprovalsPath(verifyCorpus, fileCorpus)
 	}
 	entries, haveApprovals, err := loadApprovals(approvalsPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: approvals file %s: %v\n", approvalsPath, err)
-		return 3
+		return earlyFail(3, fmt.Sprintf("approvals file %s: %v", approvalsPath, err), nil)
 	}
 
-	names, err := listCorpus(verifyCorpus)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error reading corpus: %v\n", err)
-		return 3
+	var names []string
+	var replay func(name string) replayOutcome
+	if fileCorpus {
+		names, replay = archiveCorpus(verifyCorpus, verifyAgent, verifyTimeout)
+	} else {
+		if names, err = listCorpus(verifyCorpus); err != nil {
+			fmt.Fprintf(os.Stderr, "Error reading corpus: %v\n", err)
+			return earlyFail(3, fmt.Sprintf("reading corpus: %v", err), nil)
+		}
+		replay = func(name string) replayOutcome {
+			return replayBundle(context.Background(), filepath.Join(verifyCorpus, name), verifyAgent, verifyTimeout)
+		}
 	}
-	unknown := false
+	var unknown []string
 	for _, name := range verifyApprove {
 		if !slices.Contains(names, name) {
 			fmt.Fprintf(os.Stderr, "Error: --approve %s: recording not found in corpus\n", name)
-			unknown = true
+			unknown = append(unknown, name)
 		}
 	}
-	if unknown {
-		return 3
+	if len(unknown) > 0 {
+		return earlyFail(3, "--approve: recording not found in corpus: "+strings.Join(unknown, ", "), nil)
 	}
 
 	rep := verifyReport{SchemaVersion: verifySchemaVersion, Corpus: verifyCorpus, Recordings: []recordingResult{}, Warnings: []approvalWarning{}}
@@ -233,22 +277,23 @@ func runVerify() int {
 		} else {
 			printStaleWarnings(rep.Warnings)
 		}
+		writeVerifyMarkdown(rep, "no bundles found in the corpus")
 		return rep.ExitCode
 	}
 
 	for _, name := range names {
 		start := time.Now()
-		o := replayBundle(context.Background(), filepath.Join(verifyCorpus, name), verifyAgent, verifyTimeout)
+		o := replay(name)
 		rep.Recordings = append(rep.Recordings, toRecordingResult(name, o, time.Since(start)))
 	}
 
 	if len(verifyApprove) > 0 {
 		if !approveRecordings(approvalsPath, entries, rep.Recordings) {
-			return 3
+			return earlyFail(3, "--approve failed; see the job log", nil)
 		}
 		if entries, _, err = loadApprovals(approvalsPath); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: approvals file %s: %v\n", approvalsPath, err)
-			return 3
+			return earlyFail(3, fmt.Sprintf("approvals file %s: %v", approvalsPath, err), nil)
 		}
 		haveApprovals = true
 	}
@@ -262,18 +307,22 @@ func runVerify() int {
 	if !verifyJSON {
 		printStaleWarnings(rep.Warnings)
 	}
+	writeVerifyMarkdown(rep, "")
 	return rep.ExitCode
 }
 
 var verifyCmd = &cobra.Command{
-	Use:   "verify --corpus <dir> --agent <cmd>",
+	Use:   "verify --corpus <dir|file> --agent <cmd>",
 	Short: "Replay a corpus of recordings against the current agent",
-	Long: `Replay every *.zip bundle directly inside --corpus against the agent and report a verdict per recording:
-match, approved, diverged (class, step and message), invalid (unreadable, corrupt or undecryptable bundle) or error (harness failure or timeout).
+	Long: `Replay every *.zip bundle directly inside --corpus against the agent and report a verdict per recording.
+--corpus may also be a single file: a multi-run archive made by "zyg merge" (each run is one recording, named by its run name,
+replayed straight from the archive) or a single-run bundle. A file corpus that is unreadable or corrupt is one invalid recording.
+The verdicts are match, approved, diverged (class, step and message), invalid (unreadable, corrupt or undecryptable bundle) or error (harness failure or timeout).
 
 Encrypted bundles are opened with --identity-file / ZYG_IDENTITY_FILE or ZYG_PASSPHRASE_FILE / ZYG_PASSPHRASE; one key applies to the whole corpus.
 
-Approvals mark an intentional divergence as expected. They live in <corpus>/.zygote/approvals.yaml (override with --approvals):
+Approvals mark an intentional divergence as expected. They live in <corpus>/.zygote/approvals.yaml, or for a file corpus in
+<directory of the file>/.zygote/approvals.yaml (override with --approvals). For a merged archive the recording is the run name:
 
   version: 1
   approvals:
@@ -293,6 +342,13 @@ Approvals that no longer apply (recording missing from the corpus, now matching,
 To approve current divergences, run verify with --approve <recording> (repeatable) and --reason "<text>". Each named recording must be
 diverged; otherwise nothing is written and verify exits 3. The approvals file is rewritten atomically, sorted, keeping other entries.
 
+--markdown <file> additionally writes a Markdown report to <file> (atomically, with or without --json). It starts with a hidden
+"<!-- zyg-verify corpus=<corpus> -->" marker line, then the overall result, a table of unapproved divergences (recording, step,
+step name, class, message), approved divergences listed separately, invalid and error recordings, and stale approval warnings.
+Cells are escaped and messages truncated to 300 characters; sections show at most 50 rows and the whole file stays under 60,000
+characters. The file is also written when the run stops early (bad approvals file, unreadable or empty corpus) and contains the error.
+A failure to write it is reported on stderr and does not change the exit code.
+
 Exit codes, with precedence for mixed results (highest wins):
   3  harness error: an agent failed or timed out, the corpus cannot be read, or the approvals file or --approve usage is invalid
   2  invalid bundle (or an empty corpus)
@@ -305,12 +361,13 @@ Exit codes, with precedence for mixed results (highest wins):
 }
 
 func init() {
-	verifyCmd.Flags().StringVar(&verifyCorpus, "corpus", "", "Directory of *.zip bundles to replay")
+	verifyCmd.Flags().StringVar(&verifyCorpus, "corpus", "", "Directory of *.zip bundles, a single-run bundle, or a merged multi-run archive to replay")
 	verifyCmd.Flags().StringVar(&verifyAgent, "agent", "", "Agent command to run")
 	verifyCmd.Flags().BoolVar(&verifyJSON, "json", false, "Output machine-readable JSON")
 	verifyCmd.Flags().DurationVar(&verifyTimeout, "timeout", 5*time.Minute, "Per-recording time limit; a timeout is reported as an error")
-	verifyCmd.Flags().StringVar(&verifyApprovals, "approvals", "", "Approvals file (default <corpus>/.zygote/approvals.yaml)")
+	verifyCmd.Flags().StringVar(&verifyApprovals, "approvals", "", "Approvals file (default <corpus>/.zygote/approvals.yaml, or <dir of corpus file>/.zygote/approvals.yaml)")
 	verifyCmd.Flags().StringArrayVar(&verifyApprove, "approve", nil, "Approve the current divergence of a recording (repeatable)")
 	verifyCmd.Flags().StringVar(&verifyReason, "reason", "", "Reason recorded with --approve")
+	verifyCmd.Flags().StringVar(&verifyMarkdown, "markdown", "", "Also write a PR-comment-ready Markdown report to this file")
 	rootCmd.AddCommand(verifyCmd)
 }

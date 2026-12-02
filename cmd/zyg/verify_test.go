@@ -158,8 +158,8 @@ func TestVerifyJSONSchema(t *testing.T) {
 		t.Fatalf("order %v, want %v", names, want)
 	}
 	assertKeys(t, "match", byName["b.zip"], "bundle", "verdict", "duration_ms")
-	assertKeys(t, "step-mismatch", byName["a.zip"], "bundle", "verdict", "class", "step", "message", "duration_ms")
-	assertKeys(t, "effect-mismatch", byName["C.ZIP"], "bundle", "verdict", "class", "step", "message", "duration_ms")
+	assertKeys(t, "step-mismatch", byName["a.zip"], "bundle", "verdict", "class", "step", "step_name", "message", "duration_ms")
+	assertKeys(t, "effect-mismatch", byName["C.ZIP"], "bundle", "verdict", "class", "step", "step_name", "message", "duration_ms")
 
 	if byName["b.zip"]["verdict"] != "match" || byName["a.zip"]["verdict"] != "diverged" {
 		t.Fatalf("unexpected verdicts: %v", byName)
@@ -167,8 +167,8 @@ func TestVerifyJSONSchema(t *testing.T) {
 	if byName["a.zip"]["class"] != "step-mismatch" || byName["a.zip"]["step"] != float64(1) {
 		t.Fatalf("step-mismatch result: %v", byName["a.zip"])
 	}
-	if byName["C.ZIP"]["class"] != "effect-mismatch" || byName["C.ZIP"]["step"] != float64(0) {
-		t.Fatalf("step 0 must be kept: %v", byName["C.ZIP"])
+	if byName["C.ZIP"]["class"] != "effect-mismatch" || byName["C.ZIP"]["step"] != float64(1) {
+		t.Fatalf("effect divergence is reported at the step whose snapshot follows it: %v", byName["C.ZIP"])
 	}
 
 	var rep verifyReport
@@ -379,9 +379,11 @@ func TestVerifyCorpusEdgeCases(t *testing.T) {
 			t.Fatalf("exit %d: %s%s", res.code, res.stdout, res.stderr)
 		}
 	})
-	t.Run("corpus is a file", func(t *testing.T) {
-		res := runZygSplit(t, nil, "verify", "--corpus", f.ok, "--agent", f.agent)
-		if res.code != 3 || !strings.Contains(res.stderr, "not a directory") {
+	t.Run("corpus is a corrupt file", func(t *testing.T) {
+		garbage := filepath.Join(t.TempDir(), "garbage.zip")
+		writeGarbage(t, garbage)
+		res := runZygSplit(t, nil, "verify", "--corpus", garbage, "--agent", f.agent)
+		if res.code != 2 || !strings.Contains(res.stdout, "INVALID   garbage.zip  zip: not a valid zip file") {
 			t.Fatalf("exit %d: %s%s", res.code, res.stdout, res.stderr)
 		}
 	})
