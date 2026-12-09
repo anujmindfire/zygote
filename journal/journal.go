@@ -77,6 +77,19 @@ func (r *Recorder) Entries() []Entry {
 	return out
 }
 
+// Truncate discards recorded effects at index >= n and resets the sequence counter (FR-3.6).
+func (r *Recorder) Truncate(n int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if n < 0 {
+		n = 0
+	}
+	if n < len(r.entries) {
+		r.entries = r.entries[:n]
+		r.seq = n
+	}
+}
+
 // Resolver loads the value an entry references by value_ref.
 type Resolver func(Entry) ([]byte, error)
 

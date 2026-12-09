@@ -3,10 +3,13 @@ package harness
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 )
+
+var errDone = errors.New("harness session done")
 
 // Handler interface defines how the server responds to JSON-RPC methods.
 type Handler interface {
@@ -62,6 +65,9 @@ func (s *Server) Serve() error {
 		}
 
 		if err := s.handleRequest(&req); err != nil {
+			if errors.Is(err, errDone) {
+				return nil
+			}
 			return err
 		}
 	}
@@ -117,6 +123,109 @@ func (s *Server) handleRequest(req *Request) error {
 			}
 			res.Result = result
 		}
+
+	case "input":
+		eh, ok := s.handler.(ExtendedHandler)
+		if !ok {
+			res.Error = &Error{Code: ErrMethodNotFound, Message: "Handler does not support input"}
+			break
+		}
+		var p InputParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			res.Error = &Error{Code: ErrInvalidParams, Message: "Invalid input params"}
+		} else {
+			result, err := eh.Input(p.Name, p.Files)
+			if err != nil {
+				return err
+			}
+			res.Result = result
+		}
+
+	case "fs.read":
+		eh, ok := s.handler.(ExtendedHandler)
+		if !ok {
+			res.Error = &Error{Code: ErrMethodNotFound, Message: "Handler does not support fs.read"}
+			break
+		}
+		var p FSReadParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			res.Error = &Error{Code: ErrInvalidParams, Message: "Invalid fs.read params"}
+		} else {
+			data, err := eh.FSRead(p.Path)
+			if err != nil {
+				res.Error = &Error{Code: ErrInternal, Message: err.Error()}
+			} else {
+				res.Result = FSReadResult{Data: data}
+			}
+		}
+
+	case "fs.write":
+		eh, ok := s.handler.(ExtendedHandler)
+		if !ok {
+			res.Error = &Error{Code: ErrMethodNotFound, Message: "Handler does not support fs.write"}
+			break
+		}
+		var p FSWriteParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			res.Error = &Error{Code: ErrInvalidParams, Message: "Invalid fs.write params"}
+		} else if err := eh.FSWrite(p.Path, p.Data, p.Mode); err != nil {
+			res.Error = &Error{Code: ErrInternal, Message: err.Error()}
+		} else {
+			res.Result = FSWriteResult{OK: true}
+		}
+
+	case "fs.list":
+		eh, ok := s.handler.(ExtendedHandler)
+		if !ok {
+			res.Error = &Error{Code: ErrMethodNotFound, Message: "Handler does not support fs.list"}
+			break
+		}
+		var p FSListParams
+		if len(req.Params) > 0 {
+			if err := json.Unmarshal(req.Params, &p); err != nil {
+				res.Error = &Error{Code: ErrInvalidParams, Message: "Invalid fs.list params"}
+				break
+			}
+		}
+		entries, err := eh.FSList(p.Path)
+		if err != nil {
+			res.Error = &Error{Code: ErrInternal, Message: err.Error()}
+		} else {
+			res.Result = FSListResult{Entries: entries}
+		}
+
+	case "materialise":
+		eh, ok := s.handler.(ExtendedHandler)
+		if !ok {
+			res.Error = &Error{Code: ErrMethodNotFound, Message: "Handler does not support materialise"}
+			break
+		}
+		var p MaterialiseParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			res.Error = &Error{Code: ErrInvalidParams, Message: "Invalid materialise params"}
+		} else if err := eh.Materialise(p.Dir); err != nil {
+			res.Error = &Error{Code: ErrInternal, Message: err.Error()}
+		} else {
+			res.Result = MaterialiseResult{OK: true}
+		}
+
+	case "done":
+		if eh, ok := s.handler.(ExtendedHandler); ok {
+			if err := eh.Done(); err != nil {
+				return err
+			}
+		}
+		res.Result = DoneResult{OK: true}
+		if req.ID != nil {
+			out, err := json.Marshal(res)
+			if err != nil {
+				return err
+			}
+			if _, err := s.out.Write(append(out, '\n')); err != nil {
+				return err
+			}
+		}
+		return errDone
 
 	default:
 		res.Error = &Error{Code: ErrMethodNotFound, Message: "Method not found"}
