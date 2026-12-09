@@ -98,8 +98,46 @@ type RunReplayer struct {
 
 // Replay initializes a RunReplayer from a Bundle.
 func Replay(store vfs.Store, bundle *Bundle) (*RunReplayer, error) {
+	return ReplayWithSubstitution(store, bundle, nil)
+}
+
+// ReplayWithSubstitution initializes a RunReplayer from a Bundle with an optional
+// single in-memory effect substitution (FR-5.7). The original bundle is never modified.
+// If the substituted effect had streaming chunks (FR-2.8), they are dropped; if its
+// original value was stored in CAS (FR-2.9), the reference is cleared in favor of the
+// substituted in-memory bytes.
+func ReplayWithSubstitution(store vfs.Store, bundle *Bundle, subst *Substitution) (*RunReplayer, error) {
 	if len(bundle.Recording.Steps) == 0 {
 		return nil, fmt.Errorf("bundle has no steps")
+	}
+
+	effects := bundle.Recording.Effects
+	if subst != nil {
+		if subst.Seq < 0 {
+			return nil, fmt.Errorf("invalid effect sequence %d", subst.Seq)
+		}
+		cloned := make([]journal.Entry, len(effects))
+		found := false
+		for i, e := range effects {
+			e.Value = append([]byte(nil), e.Value...)
+			e.Chunks = append([]int(nil), e.Chunks...)
+			if e.Seq == subst.Seq {
+				if subst.Value == nil {
+					e.Value = []byte{}
+				} else {
+					e.Value = append([]byte(nil), subst.Value...)
+				}
+				e.ValueRef = ""
+				e.ValueSize = 0
+				e.Chunks = nil
+				found = true
+			}
+			cloned[i] = e
+		}
+		if !found {
+			return nil, fmt.Errorf("effect sequence %d not found in recording", subst.Seq)
+		}
+		effects = cloned
 	}
 
 	// Initialize the world at the first step
@@ -120,7 +158,7 @@ func Replay(store vfs.Store, bundle *Bundle) (*RunReplayer, error) {
 	r := &RunReplayer{
 		store:    store,
 		bundle:   bundle,
-		replayer: journal.NewReplayer(bundle.Recording.Effects, resolver),
+		replayer: journal.NewReplayer(effects, resolver),
 		world:    world,
 		stepIdx:  1, // We start checking from step 1 (step 0 is the init state)
 		auto:     bundle.Recording.Meta[autoStepMetaKey] == "true",

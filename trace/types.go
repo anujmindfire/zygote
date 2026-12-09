@@ -49,3 +49,9 @@ type Bundle struct {
 	Recording Recording
 	Store     vfs.Store
 }
+
+// Substitution defines a single in-memory effect replacement for what-if replay (FR-5.7).
+type Substitution struct {
+	Seq   int    `json:"seq"`
+	Value []byte `json:"value"`
+}
