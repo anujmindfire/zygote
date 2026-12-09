@@ -82,7 +82,11 @@ func (s *Server) handleRequest(req *Request) error {
 			if err != nil {
 				res.Error = &Error{Code: ErrInternal, Message: err.Error()}
 			} else {
-				res.Result = HandshakeResult{Version: v}
+				var mode string
+				if mr, ok := s.handler.(ModeReporter); ok {
+					mode = mr.Mode()
+				}
+				res.Result = HandshakeResult{Version: v, Mode: mode}
 			}
 		}
 
@@ -95,7 +99,11 @@ func (s *Server) handleRequest(req *Request) error {
 			if err != nil {
 				return err // Fail closed immediately, propagate Go error
 			}
-			res.Result = EffectResult{Value: val, Chunks: chunks}
+			var mode string
+			if mr, ok := s.handler.(ModeReporter); ok {
+				mode = mr.Mode()
+			}
+			res.Result = EffectResult{Value: val, Chunks: chunks, Mode: mode}
 		} else if len(p.Chunks) > 0 {
 			res.Error = &Error{Code: ErrInvalidParams, Message: "Handler does not support chunks"}
 		} else {
@@ -103,7 +111,11 @@ func (s *Server) handleRequest(req *Request) error {
 			if err != nil {
 				return err // Fail closed immediately, propagate Go error
 			}
-			res.Result = EffectResult{Value: val}
+			var mode string
+			if mr, ok := s.handler.(ModeReporter); ok {
+				mode = mr.Mode()
+			}
+			res.Result = EffectResult{Value: val, Mode: mode}
 		}
 
 	case "step":

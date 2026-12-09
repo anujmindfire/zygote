@@ -17,9 +17,14 @@ import (
 )
 
 var (
-	replayAgent      string
-	replayJSON       bool
-	replaySubstitute string
+	replayAgent        string
+	replayJSON         bool
+	replaySubstitute   string
+	replayUntil        int
+	replayContinueLive bool
+	replayOut          string
+	replayPolicy       string
+	replayEnc          encryptFlags
 )
 
 type substitutionOutput struct {
@@ -128,6 +133,27 @@ var replayCmd = &cobra.Command{
 			fmt.Fprintln(os.Stderr, "Error: --agent is required")
 			os.Exit(3)
 		}
+		if replayContinueLive {
+			if replaySubstitute != "" {
+				msg := "--substitute cannot be combined with --continue-live"
+				if replayJSON {
+					fmt.Printf(`{"status":"error","message":%q}`+"\n", msg)
+				} else {
+					fmt.Fprintf(os.Stderr, "Error: %s\n", msg)
+				}
+				os.Exit(2)
+			}
+			os.Exit(runReplayContinueLive(args[0]))
+		}
+		if replayUntil >= 0 || replayOut != "" {
+			msg := "--until and --out require --continue-live"
+			if replayJSON {
+				fmt.Printf(`{"status":"error","message":%q}`+"\n", msg)
+			} else {
+				fmt.Fprintf(os.Stderr, "Error: %s\n", msg)
+			}
+			os.Exit(2)
+		}
 
 		var subst *trace.Substitution
 		var substOut *substitutionOutput
@@ -157,5 +183,10 @@ func init() {
 	replayCmd.Flags().StringVar(&replayAgent, "agent", "", "Agent command to run")
 	replayCmd.Flags().BoolVar(&replayJSON, "json", false, "Output machine-readable JSON")
 	replayCmd.Flags().StringVar(&replaySubstitute, "substitute", "", "Substitute an effect value in memory: <seq>=<file>")
+	replayCmd.Flags().IntVar(&replayUntil, "until", -1, "Replay up to step K before continuing live (requires --continue-live)")
+	replayCmd.Flags().BoolVar(&replayContinueLive, "continue-live", false, "After verifying step K, switch to live recording and write a new bundle")
+	replayCmd.Flags().StringVarP(&replayOut, "out", "o", "", "Output bundle path for --continue-live")
+	replayCmd.Flags().StringVar(&replayPolicy, "policy", ".zygote/redact.yaml", "Path to redaction policy for --continue-live")
+	replayEnc.register(replayCmd)
 	rootCmd.AddCommand(replayCmd)
 }

@@ -21,6 +21,21 @@ func NewRecorder() *Recorder {
 	}
 }
 
+// NewRecorderFrom initializes a recorder pre-populated with an existing prefix of entries.
+// Subsequent recorded effects continue numbering from len(prefix).
+func NewRecorderFrom(prefix []Entry) *Recorder {
+	entries := make([]Entry, len(prefix))
+	for i, e := range prefix {
+		e.Value = append([]byte(nil), e.Value...)
+		e.Chunks = cloneChunks(e.Chunks)
+		entries[i] = e
+	}
+	return &Recorder{
+		entries: entries,
+		seq:     len(entries),
+	}
+}
+
 // Record invokes the provided function and, if successful, logs the result.
 // Fulfills FR-2.5: A failed effect aborts the recording and is not logged.
 func (r *Recorder) Record(op, key string, fn func() ([]byte, error)) ([]byte, error) {
