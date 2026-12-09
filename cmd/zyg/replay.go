@@ -8,6 +8,8 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
+
+	"github.com/mindfire/zygote/journal"
 )
 
 var (
@@ -16,10 +18,11 @@ var (
 )
 
 type divergenceOutput struct {
-	Status  string `json:"status"`
-	Class   string `json:"class"`
-	Step    int    `json:"step"`
-	Message string `json:"message"`
+	Status  string             `json:"status"`
+	Class   string             `json:"class"`
+	Step    int                `json:"step"`
+	Message string             `json:"message"`
+	Diff    []journal.FileDiff `json:"diff,omitempty"`
 }
 
 func printReplayOutcome(o replayOutcome) int {
@@ -39,6 +42,7 @@ func printReplayOutcome(o replayOutcome) int {
 				Class:   string(d.Class),
 				Step:    d.Step,
 				Message: d.Message,
+				Diff:    d.Diff,
 			})
 			fmt.Println(string(b))
 		} else {

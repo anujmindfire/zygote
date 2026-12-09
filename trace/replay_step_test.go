@@ -123,3 +123,69 @@ func TestAutoStepReplayEffectDivergenceReportsStep(t *testing.T) {
 		wantDivergence(t, err, journal.ClassExhausted, 3)
 	})
 }
+
+func TestWorldMismatchReportsFileDiff(t *testing.T) {
+	store := vfs.NewMemStore()
+	r := trace.Record(store)
+	if err := r.World().WriteFile("keep.txt", []byte("same"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.World().WriteFile("edit.txt", []byte("v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.World().WriteFile("remove.txt", []byte("gone"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.Step("init")
+
+	if err := r.World().WriteFile("edit.txt", []byte("v2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.Step("act")
+
+	rr := replayOf(t, r, store)
+	if err := rr.World().WriteFile("edit.txt", []byte("wrong"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := rr.World().Remove("remove.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rr.World().WriteFile("rogue.txt", []byte("extra"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := rr.Step("act")
+	wantDivergence(t, err, journal.ClassWorldMismatch, 1)
+
+	var div *journal.DivergenceError
+	if !errors.As(err, &div) {
+		t.Fatalf("expected DivergenceError, got %T", err)
+	}
+	wantDiff := []journal.FileDiff{
+		{Path: "edit.txt", Kind: "modified"},
+		{Path: "remove.txt", Kind: "deleted"},
+		{Path: "rogue.txt", Kind: "added"},
+	}
+	if len(div.Diff) != len(wantDiff) {
+		t.Fatalf("diff len %d (%v), want %d (%v)", len(div.Diff), div.Diff, len(wantDiff), wantDiff)
+	}
+	for i := range wantDiff {
+		if div.Diff[i] != wantDiff[i] {
+			t.Fatalf("diff[%d] = %+v, want %+v", i, div.Diff[i], wantDiff[i])
+		}
+	}
+	for _, token := range []string{"~edit.txt", "-remove.txt", "+rogue.txt"} {
+		if !containsString(div.Message, token) {
+			t.Fatalf("expected %q in divergence message %q", token, div.Message)
+		}
+	}
+}
+
+func containsString(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
+}

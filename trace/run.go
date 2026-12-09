@@ -1,8 +1,11 @@
 package trace
 
 import (
+	"cmp"
 	"encoding/hex"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/mindfire/zygote/journal"
 	"github.com/mindfire/zygote/vfs"
@@ -84,6 +87,7 @@ func (r *RunRecorder) Recording() Recording {
 
 // RunReplayer orchestrates the replay of a run, checking step boundaries against a Bundle.
 type RunReplayer struct {
+	store    vfs.Store
 	bundle   *Bundle
 	replayer *journal.Replayer
 	world    *vfs.World
@@ -114,6 +118,7 @@ func Replay(store vfs.Store, bundle *Bundle) (*RunReplayer, error) {
 	})
 
 	r := &RunReplayer{
+		store:    store,
 		bundle:   bundle,
 		replayer: journal.NewReplayer(bundle.Recording.Effects, resolver),
 		world:    world,
@@ -182,11 +187,69 @@ func (r *RunReplayer) Step(name string) (Check, error) {
 	r.stepIdx++
 	r.replayer.SetStep(r.stepIdx)
 	if !chk.Match {
+		msg := fmt.Sprintf("world hash mismatch: expected %x, got %x", expectedHash[:], actualSnap.Root[:])
+		diffs := worldDiff(r.store, chk.Expected, chk.Actual)
+		if len(diffs) > 0 {
+			msg += " (diff: " + formatFileDiffs(diffs, 10) + ")"
+		}
 		return chk, &journal.DivergenceError{
 			Class:   journal.ClassWorldMismatch,
-			Message: fmt.Sprintf("world hash mismatch: expected %x, got %x", expectedHash[:], actualSnap.Root[:]),
+			Message: msg,
 			Step:    chk.N,
+			Diff:    diffs,
 		}
 	}
 	return chk, nil
+}
+
+func worldDiff(store vfs.Store, expected, actual vfs.Snapshot) []journal.FileDiff {
+	changes, err := vfs.Diff(store, expected, actual)
+	if err != nil || len(changes) == 0 {
+		return nil
+	}
+	slices.SortFunc(changes, func(a, b vfs.Change) int {
+		if c := cmp.Compare(a.Path, b.Path); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Kind, b.Kind)
+	})
+	diffs := make([]journal.FileDiff, 0, len(changes))
+	for _, c := range changes {
+		var kind string
+		switch c.Kind {
+		case vfs.Added:
+			kind = "added"
+		case vfs.Modified:
+			kind = "modified"
+		case vfs.Deleted:
+			kind = "deleted"
+		default:
+			kind = "modified"
+		}
+		diffs = append(diffs, journal.FileDiff{Path: c.Path, Kind: kind})
+	}
+	return diffs
+}
+
+func formatFileDiffs(diffs []journal.FileDiff, limit int) string {
+	n := len(diffs)
+	shown := n
+	if limit > 0 && shown > limit {
+		shown = limit
+	}
+	parts := make([]string, 0, shown+1)
+	for _, d := range diffs[:shown] {
+		prefix := "~"
+		switch d.Kind {
+		case "added":
+			prefix = "+"
+		case "deleted":
+			prefix = "-"
+		}
+		parts = append(parts, prefix+d.Path)
+	}
+	if n > shown {
+		parts = append(parts, fmt.Sprintf("... (+%d more)", n-shown))
+	}
+	return strings.Join(parts, ", ")
 }
