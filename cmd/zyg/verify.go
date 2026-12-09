@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -27,6 +30,7 @@ var (
 	verifyApprove   []string
 	verifyReason    string
 	verifyMarkdown  string
+	verifyWorkers   int
 )
 
 type recordingResult struct {
@@ -281,11 +285,12 @@ func runVerify() int {
 		return rep.ExitCode
 	}
 
-	for _, name := range names {
-		start := time.Now()
-		o := replay(name)
-		rep.Recordings = append(rep.Recordings, toRecordingResult(name, o, time.Since(start)))
+	if verifyWorkers < 1 {
+		fmt.Fprintf(os.Stderr, "Error: --workers must be >= 1, got %d\n", verifyWorkers)
+		return earlyFail(3, fmt.Sprintf("--workers must be >= 1, got %d", verifyWorkers), nil)
 	}
+	slog.Debug("starting corpus verify", "corpus", verifyCorpus, "recordings", len(names), "workers", verifyWorkers)
+	rep.Recordings = replayCorpusParallel(names, verifyWorkers, replay)
 
 	if len(verifyApprove) > 0 {
 		if !approveRecordings(approvalsPath, entries, rep.Recordings) {
@@ -369,5 +374,44 @@ func init() {
 	verifyCmd.Flags().StringArrayVar(&verifyApprove, "approve", nil, "Approve the current divergence of a recording (repeatable)")
 	verifyCmd.Flags().StringVar(&verifyReason, "reason", "", "Reason recorded with --approve")
 	verifyCmd.Flags().StringVar(&verifyMarkdown, "markdown", "", "Also write a PR-comment-ready Markdown report to this file")
+	verifyCmd.Flags().IntVarP(&verifyWorkers, "workers", "j", max(1, runtime.NumCPU()), "Maximum concurrent corpus replay workers (NFR-2.5)")
 	rootCmd.AddCommand(verifyCmd)
+}
+
+// replayCorpusParallel replays all recordings using a bounded worker pool of size workers
+// while preserving the exact deterministic input ordering of names (SRS NFR-2.5).
+func replayCorpusParallel(names []string, workers int, replay func(string) replayOutcome) []recordingResult {
+	results := make([]recordingResult, len(names))
+	if workers <= 1 || len(names) <= 1 {
+		for i, name := range names {
+			start := time.Now()
+			results[i] = toRecordingResult(name, replay(name), time.Since(start))
+		}
+		return results
+	}
+	if workers > len(names) {
+		workers = len(names)
+	}
+
+	jobs := make(chan int, len(names))
+	for i := range names {
+		jobs <- i
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				name := names[idx]
+				start := time.Now()
+				o := replay(name)
+				results[idx] = toRecordingResult(name, o, time.Since(start))
+			}
+		}()
+	}
+	wg.Wait()
+	return results
 }
