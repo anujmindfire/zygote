@@ -15,6 +15,7 @@ var (
 	redactOut    string
 	redactSign   bool
 	redactKey    string
+	redactEnc    encryptFlags
 )
 
 var redactCmd = &cobra.Command{
@@ -24,12 +25,20 @@ var redactCmd = &cobra.Command{
 	Run: func(_ *cobra.Command, args []string) {
 		inPath := args[0]
 
+		exportOpts, err := redactEnc.exportOptions()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(3)
+		}
+
 		store := vfs.NewMemStore()
-		bundle, err := trace.ImportFile(inPath, store)
+		bundle, err := loadBundle(inPath, store)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error loading bundle: %v\n", err)
 			os.Exit(2) // Invalid bundle
 		}
+
+		inputEncrypted, _ := trace.IsEncrypted(inPath)
 
 		policy, err := redact.LoadPolicy(redactPolicy)
 		if err != nil {
@@ -43,7 +52,6 @@ var redactCmd = &cobra.Command{
 			os.Exit(3)
 		}
 
-		var privKey []byte
 		if redactSign || redactKey != "" {
 			if redactKey == "" {
 				fmt.Fprintln(os.Stderr, "Error: --key <private-key-file> is required when --sign is specified")
@@ -54,12 +62,16 @@ var redactCmd = &cobra.Command{
 				fmt.Fprintf(os.Stderr, "Error loading private key: %v\n", err)
 				os.Exit(3)
 			}
-			privKey = pk
+			exportOpts = append(exportOpts, trace.WithSigningKey(pk))
 		}
 
-		if err := trace.ExportSignedFile(redactOut, cleanBundle.Store, cleanBundle.Recording, privKey); err != nil {
+		if err := trace.ExportFile(redactOut, cleanBundle.Store, cleanBundle.Recording, exportOpts...); err != nil {
 			fmt.Fprintf(os.Stderr, "Error exporting redacted bundle: %v\n", err)
 			os.Exit(3)
+		}
+
+		if inputEncrypted && !redactEnc.encrypt {
+			fmt.Fprintf(os.Stderr, "Warning: input bundle was encrypted but %s is not; pass --encrypt to protect it\n", redactOut)
 		}
 
 		fmt.Printf("Successfully redacted %s into %s\n", inPath, redactOut)
@@ -68,6 +80,7 @@ var redactCmd = &cobra.Command{
 
 func init() {
 	redactCmd.Flags().StringVar(&redactPolicy, "policy", ".zygote/redact.yaml", "Path to redaction policy")
+	redactEnc.register(redactCmd)
 	redactCmd.Flags().StringVarP(&redactOut, "out", "o", "clean.zip", "Output bundle file")
 	redactCmd.Flags().BoolVar(&redactSign, "sign", false, "Cryptographically sign bundle with an Ed25519 private key")
 	redactCmd.Flags().StringVar(&redactKey, "key", "", "Path to Ed25519 private key file")

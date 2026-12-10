@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/mindfire/zygote/vfs"
@@ -28,20 +29,47 @@ var (
 
 // ExportFile writes a highly portable zip bundle containing the Recording manifest
 // and all reachable cryptographically hashed vfs objects.
-func ExportFile(filename string, store vfs.Store, rec Recording) error {
-	return ExportSignedFile(filename, store, rec, nil)
-}
+func ExportFile(filename string, store vfs.Store, rec Recording, opts ...ExportOption) error {
+	var cfg exportConfig
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	recipients, err := cfg.ageRecipients()
+	if err != nil {
+		return err
+	}
+	effects, effectObjects, err := spillEffects(store, rec.Effects, cfg.limit())
+	if err != nil {
+		return err
+	}
+	rec.Effects = effects
 
-// ExportSignedFile writes a zip bundle with an optional detached Ed25519 signature
-// over the canonicalized manifest (trace.json per RFC 8785) (FR-4.8, OD-7).
-func ExportSignedFile(filename string, store vfs.Store, rec Recording, privKey []byte) error {
+	if cfg.encrypt {
+		return writeEncrypted(filename, recipients, func(w io.Writer) error {
+			return writeZip(w, store, rec, effectObjects, cfg.privKey)
+		})
+	}
+
 	f, err := os.Create(filename) //nolint:gosec
 	if err != nil {
 		return err
 	}
 	defer f.Close() //nolint:errcheck
 
-	zw := zip.NewWriter(f)
+	return writeZip(f, store, rec, effectObjects, cfg.privKey)
+}
+
+// ExportSignedFile writes a zip bundle with an optional detached Ed25519 signature
+// over the canonicalized manifest (trace.json per RFC 8785) (FR-4.8, OD-7).
+func ExportSignedFile(filename string, store vfs.Store, rec Recording, privKey []byte, opts ...ExportOption) error {
+	if len(privKey) > 0 {
+		opts = append(append([]ExportOption(nil), opts...), WithSigningKey(privKey))
+	}
+	return ExportFile(filename, store, rec, opts...)
+}
+
+func writeZip(w io.Writer, store vfs.Store, rec Recording, effectObjects map[vfs.Hash][]byte, privKey []byte) error {
+	zw := zip.NewWriter(w)
 
 	// 1. Write canonical JSON manifest
 	manifestFile, err := zw.Create("trace.json")
@@ -88,12 +116,24 @@ func ExportSignedFile(filename string, store vfs.Store, rec Recording, privKey [
 		return err
 	}
 
-	// 4. Write objects
+	for hash := range effectObjects {
+		reachable[hash] = struct{}{}
+	}
+	hashes := make([]vfs.Hash, 0, len(reachable))
 	for hash := range reachable {
+		hashes = append(hashes, hash)
+	}
+	slices.SortFunc(hashes, func(a, b vfs.Hash) int { return bytes.Compare(a[:], b[:]) })
+
+	// 4. Write objects
+	for _, hash := range hashes {
 		if hash == vfs.EmptyTreeHash {
 			continue
 		}
-		data, ok := store.Get(hash)
+		data, ok := effectObjects[hash]
+		if !ok {
+			data, ok = store.Get(hash)
+		}
 		if !ok {
 			return fmt.Errorf("missing object in store: %x", hash)
 		}
@@ -112,8 +152,20 @@ func ExportSignedFile(filename string, store vfs.Store, rec Recording, privKey [
 
 // ImportFile reads a zip bundle, cryptographically validates every object's
 // integrity, and ensures the manifest is fully loadable before returning it.
-func ImportFile(filename string, store vfs.Store) (Bundle, error) {
-	return ImportVerifiedFile(filename, store, nil)
+func ImportFile(filename string, store vfs.Store, opts ...ImportOption) (Bundle, error) {
+	var cfg importConfig
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+
+	zr, err := openZipFile(filename, cfg)
+	if err != nil {
+		return Bundle{}, err
+	}
+	if f := findEntry(zr, runsIndexName); f != nil {
+		return Bundle{}, multiRunError(f)
+	}
+	return importZip(zr, store, cfg.pubKey)
 }
 
 // ImportVerifiedFile reads a zip bundle, cryptographically validates every object's
@@ -121,13 +173,14 @@ func ImportFile(filename string, store vfs.Store) (Bundle, error) {
 // against the provided public key (if pubKey is non-empty).
 // If pubKey is provided and the bundle has no signature, ErrNoSignature is returned.
 // If pubKey is provided and the signature does not match, ErrInvalidSignature is returned.
-func ImportVerifiedFile(filename string, store vfs.Store, pubKey []byte) (Bundle, error) {
-	r, err := zip.OpenReader(filename)
-	if err != nil {
-		return Bundle{}, err
+func ImportVerifiedFile(filename string, store vfs.Store, pubKey []byte, opts ...ImportOption) (Bundle, error) {
+	if len(pubKey) > 0 {
+		opts = append(append([]ImportOption(nil), opts...), WithVerifyKey(pubKey))
 	}
-	defer r.Close() //nolint:errcheck
+	return ImportFile(filename, store, opts...)
+}
 
+func importZip(r *zip.Reader, store vfs.Store, pubKey []byte) (Bundle, error) {
 	var rec Recording
 	var signature []byte
 
@@ -192,6 +245,10 @@ func ImportVerifiedFile(filename string, store vfs.Store, pubKey []byte) (Bundle
 				return Bundle{}, err
 			}
 		}
+	}
+
+	if err := validateEffects(store, rec.Effects); err != nil {
+		return Bundle{}, err
 	}
 
 	// 2. Validate reachability (FR-4.4)
