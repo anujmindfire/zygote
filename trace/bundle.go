@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mindfire/zygote/pkg/compress"
 	"github.com/mindfire/zygote/vfs"
 	"lukechampine.com/blake3"
 )
@@ -26,6 +27,12 @@ var (
 	// ErrPathTraversal indicates a dangerous path entry in bundle.
 	ErrPathTraversal = errors.New("corrupt bundle: path traversal detected")
 )
+
+// ExportOptions specifies configuration options for exporting a bundle.
+type ExportOptions struct {
+	PrivateKey []byte // Detached Ed25519 private signing key (FR-4.8, OD-7)
+	Compress   bool   // Enable Zstandard compression for objects inside the bundle (FR-4.10)
+}
 
 // ExportFile writes a highly portable zip bundle containing the Recording manifest
 // and all reachable cryptographically hashed vfs objects.
@@ -46,7 +53,7 @@ func ExportFile(filename string, store vfs.Store, rec Recording, opts ...ExportO
 
 	if cfg.encrypt {
 		return writeEncrypted(filename, recipients, func(w io.Writer) error {
-			return writeZip(w, store, rec, effectObjects, cfg.privKey)
+			return writeZip(w, store, rec, effectObjects, cfg.privKey, cfg.compress)
 		})
 	}
 
@@ -56,7 +63,7 @@ func ExportFile(filename string, store vfs.Store, rec Recording, opts ...ExportO
 	}
 	defer f.Close() //nolint:errcheck
 
-	return writeZip(f, store, rec, effectObjects, cfg.privKey)
+	return writeZip(f, store, rec, effectObjects, cfg.privKey, cfg.compress)
 }
 
 // ExportSignedFile writes a zip bundle with an optional detached Ed25519 signature
@@ -68,7 +75,19 @@ func ExportSignedFile(filename string, store vfs.Store, rec Recording, privKey [
 	return ExportFile(filename, store, rec, opts...)
 }
 
-func writeZip(w io.Writer, store vfs.Store, rec Recording, effectObjects map[vfs.Hash][]byte, privKey []byte) error {
+// ExportBundle writes a zip bundle with configurable signature and compression options (FR-4.8, FR-4.10).
+func ExportBundle(filename string, store vfs.Store, rec Recording, opts ExportOptions, extra ...ExportOption) error {
+	allOpts := append([]ExportOption(nil), extra...)
+	if len(opts.PrivateKey) > 0 {
+		allOpts = append(allOpts, WithSigningKey(opts.PrivateKey))
+	}
+	if opts.Compress {
+		allOpts = append(allOpts, WithCompression(true))
+	}
+	return ExportFile(filename, store, rec, allOpts...)
+}
+
+func writeZip(w io.Writer, store vfs.Store, rec Recording, effectObjects map[vfs.Hash][]byte, privKey []byte, useCompress bool) error {
 	zw := zip.NewWriter(w)
 
 	// 1. Write canonical JSON manifest
@@ -125,7 +144,7 @@ func writeZip(w io.Writer, store vfs.Store, rec Recording, effectObjects map[vfs
 	}
 	slices.SortFunc(hashes, func(a, b vfs.Hash) int { return bytes.Compare(a[:], b[:]) })
 
-	// 4. Write objects
+	// 4. Write objects (optionally compressed with Zstandard)
 	for _, hash := range hashes {
 		if hash == vfs.EmptyTreeHash {
 			continue
@@ -138,11 +157,26 @@ func writeZip(w io.Writer, store vfs.Store, rec Recording, effectObjects map[vfs
 			return fmt.Errorf("missing object in store: %x", hash)
 		}
 
-		objFile, err := zw.Create("objects/" + hex.EncodeToString(hash[:]))
+		payload := data
+		method := uint16(zip.Deflate)
+
+		if useCompress {
+			compressed := compress.Compress(data)
+			if len(compressed) < len(data) {
+				payload = compressed
+				method = zip.Store // Already compressed with zstd, store directly without redundant deflate
+			}
+		}
+
+		header := &zip.FileHeader{
+			Name:   "objects/" + hex.EncodeToString(hash[:]),
+			Method: method,
+		}
+		objFile, err := zw.CreateHeader(header)
 		if err != nil {
 			return err
 		}
-		if _, err := objFile.Write(data); err != nil {
+		if _, err := objFile.Write(payload); err != nil {
 			return err
 		}
 	}
@@ -230,10 +264,20 @@ func importZip(r *zip.Reader, store vfs.Store, pubKey []byte) (Bundle, error) {
 			if err != nil {
 				return Bundle{}, err
 			}
-			data, err := io.ReadAll(rc)
+			raw, err := io.ReadAll(rc)
 			_ = rc.Close()
 			if err != nil {
 				return Bundle{}, err
+			}
+
+			data := raw
+			if compress.IsCompressed(raw) {
+				if decompressed, err := compress.Decompress(raw); err == nil {
+					actualHash := blake3.Sum256(decompressed)
+					if bytes.Equal(actualHash[:], expectedHash) {
+						data = decompressed
+					}
+				}
 			}
 
 			actualHash := blake3.Sum256(data)

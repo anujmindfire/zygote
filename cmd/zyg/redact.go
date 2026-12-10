@@ -11,11 +11,12 @@ import (
 )
 
 var (
-	redactPolicy string
-	redactOut    string
-	redactSign   bool
-	redactKey    string
-	redactEnc    encryptFlags
+	redactPolicy   string
+	redactOut      string
+	redactSign     bool
+	redactKey      string
+	redactCompress bool
+	redactEnc      encryptFlags
 )
 
 var redactCmd = &cobra.Command{
@@ -65,6 +66,10 @@ var redactCmd = &cobra.Command{
 			exportOpts = append(exportOpts, trace.WithSigningKey(pk))
 		}
 
+		if redactCompress {
+			exportOpts = append(exportOpts, trace.WithCompression(true))
+		}
+
 		if err := trace.ExportFile(redactOut, cleanBundle.Store, cleanBundle.Recording, exportOpts...); err != nil {
 			fmt.Fprintf(os.Stderr, "Error exporting redacted bundle: %v\n", err)
 			os.Exit(3)
@@ -84,5 +89,6 @@ func init() {
 	redactCmd.Flags().StringVarP(&redactOut, "out", "o", "clean.zip", "Output bundle file")
 	redactCmd.Flags().BoolVar(&redactSign, "sign", false, "Cryptographically sign bundle with an Ed25519 private key")
 	redactCmd.Flags().StringVar(&redactKey, "key", "", "Path to Ed25519 private key file")
+	redactCmd.Flags().BoolVar(&redactCompress, "compress", false, "Enable Zstandard (zstd) compression for bundle objects (FR-4.10)")
 	rootCmd.AddCommand(redactCmd)
 }

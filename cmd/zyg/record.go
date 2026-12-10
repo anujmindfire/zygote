@@ -23,6 +23,7 @@ var (
 	recordOut      string
 	recordSign     bool
 	recordKey      string
+	recordCompress bool
 	recordAutoStep bool
 	recordEnc      encryptFlags
 )
@@ -143,6 +144,10 @@ func runRecord() int {
 		exportOpts = append(exportOpts, trace.WithSigningKey(pk))
 	}
 
+	if recordCompress {
+		exportOpts = append(exportOpts, trace.WithCompression(true))
+	}
+
 	if err := trace.ExportFile(recordOut, cleanBundle.Store, cleanBundle.Recording, exportOpts...); err != nil {
 		fmt.Fprintf(os.Stderr, "Error exporting bundle: %v\n", err)
 		return 3
@@ -167,6 +172,7 @@ func init() {
 	recordCmd.Flags().StringVarP(&recordOut, "out", "o", "run.zip", "Output bundle file")
 	recordCmd.Flags().BoolVar(&recordSign, "sign", false, "Cryptographically sign bundle with an Ed25519 private key")
 	recordCmd.Flags().StringVar(&recordKey, "key", "", "Path to Ed25519 private key file")
+	recordCmd.Flags().BoolVar(&recordCompress, "compress", false, "Enable Zstandard (zstd) compression for bundle objects (FR-4.10)")
 	recordCmd.Flags().BoolVar(&recordAutoStep, "auto-step", false, "Derive steps automatically from tool effects")
 	rootCmd.AddCommand(recordCmd)
 }

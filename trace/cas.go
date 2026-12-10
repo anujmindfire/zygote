@@ -24,6 +24,7 @@ type exportConfig struct {
 	recipients []string
 	passphrase string
 	privKey    []byte
+	compress   bool
 }
 
 // WithSpillThreshold sets the size above which effect values are stored by hash; zero keeps the default and a negative value never spills.
@@ -37,6 +38,13 @@ func WithSpillThreshold(n int) ExportOption {
 func WithSigningKey(privKey []byte) ExportOption {
 	return func(c *exportConfig) {
 		c.privKey = privKey
+	}
+}
+
+// WithCompression enables optional Zstandard compression for objects inside exported bundles (FR-4.10).
+func WithCompression(enabled bool) ExportOption {
+	return func(c *exportConfig) {
+		c.compress = enabled
 	}
 }
 
