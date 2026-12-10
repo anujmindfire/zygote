@@ -1,8 +1,12 @@
 package trace
 
 import (
+	"cmp"
 	"encoding/hex"
 	"fmt"
+	"slices"
+	"sort"
+	"strings"
 
 	"github.com/mindfire/zygote/journal"
 	"github.com/mindfire/zygote/vfs"
@@ -50,10 +54,25 @@ func (r *RunRecorder) Recorder() *journal.Recorder {
 
 // Step captures the current world state and effect count as a named boundary.
 func (r *RunRecorder) Step(name string) {
-	r.addStep(name, nil)
+	r.StepWithParent(name, "", nil)
 }
 
-func (r *RunRecorder) addStep(name string, metadata map[string]string) *Step {
+// StepWithActor captures the current world state and effect count as a named boundary for an actor.
+func (r *RunRecorder) StepWithActor(name, actor string) {
+	r.StepWithParent(name, actor, nil)
+}
+
+// StepWithParent captures the current world state and effect count as a named boundary,
+// attributing it to an actor and an optional parent step ID (FR-3.10).
+func (r *RunRecorder) StepWithParent(name, actor string, parentID *int) {
+	r.addStepWithParent(name, actor, parentID, nil)
+}
+
+func (r *RunRecorder) addStep(name, actor string, metadata map[string]string) *Step {
+	return r.addStepWithParent(name, actor, nil, metadata)
+}
+
+func (r *RunRecorder) addStepWithParent(name, actor string, parentID *int, metadata map[string]string) *Step {
 	snap := r.world.Snapshot()
 	effs := len(r.journal.Entries())
 
@@ -62,6 +81,8 @@ func (r *RunRecorder) addStep(name string, metadata map[string]string) *Step {
 		Name:     name,
 		Root:     hex.EncodeToString(snap.Root[:]),
 		Effects:  effs,
+		Actor:    actor,
+		ParentID: parentID,
 		Metadata: metadata,
 	}
 
@@ -71,35 +92,165 @@ func (r *RunRecorder) addStep(name string, metadata map[string]string) *Step {
 }
 
 // Recording returns the finalized manifest of all steps and effects.
+// Steps are structured into a hierarchical step tree (FR-3.10).
 func (r *RunRecorder) Recording() Recording {
 	return Recording{
 		Version:       1,
 		HashAlgorithm: "blake3",
 		Producer:      "zygote-cli",
 		Meta:          r.meta,
-		Steps:         r.steps,
+		Steps:         BuildStepTree(r.steps),
 		Effects:       r.journal.Entries(),
 	}
 }
 
+// BuildStepTree builds a hierarchical step tree from a slice of steps.
+// Top-level steps (ParentID == nil) are returned with their nested descendants
+// populated in Children recursively. If all steps are already top-level, it returns them as-is.
+func BuildStepTree(steps []Step) []Step {
+	if len(steps) == 0 {
+		return nil
+	}
+
+	hasParent := false
+	for _, s := range steps {
+		if s.ParentID != nil {
+			hasParent = true
+			break
+		}
+	}
+	if !hasParent {
+		out := make([]Step, len(steps))
+		copy(out, steps)
+		return out
+	}
+
+	// Group children by parent ID
+	childrenOf := make(map[int][]Step)
+	byID := make(map[int]Step, len(steps))
+	for _, s := range steps {
+		sCopy := s
+		sCopy.Children = nil
+		byID[s.N] = sCopy
+		if s.ParentID != nil {
+			childrenOf[*s.ParentID] = append(childrenOf[*s.ParentID], sCopy)
+		}
+	}
+
+	var attachChildren func(s Step) Step
+	attachChildren = func(s Step) Step {
+		directChildren := childrenOf[s.N]
+		if len(directChildren) == 0 {
+			s.Children = nil
+			return s
+		}
+		s.Children = make([]Step, len(directChildren))
+		for i, child := range directChildren {
+			s.Children[i] = attachChildren(child)
+		}
+		return s
+	}
+
+	var rootSteps []Step
+	for _, s := range steps {
+		if s.ParentID == nil {
+			rootSteps = append(rootSteps, attachChildren(s))
+		} else if _, ok := byID[*s.ParentID]; !ok {
+			// Orphan step whose parent was not found: preserve at root
+			rootSteps = append(rootSteps, attachChildren(s))
+		}
+	}
+
+	return rootSteps
+}
+
+// FlattenSteps extracts all steps from a hierarchical tree in chronological order by N.
+func FlattenSteps(steps []Step) []Step {
+	var out []Step
+	var walk func(s Step)
+	walk = func(s Step) {
+		stepCopy := s
+		stepCopy.Children = nil
+		out = append(out, stepCopy)
+		for _, child := range s.Children {
+			walk(child)
+		}
+	}
+	for _, s := range steps {
+		walk(s)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].N < out[j].N
+	})
+	return out
+}
+
+// AllSteps returns all steps in the recording flattened in chronological order.
+func (r Recording) AllSteps() []Step {
+	return FlattenSteps(r.Steps)
+}
+
 // RunReplayer orchestrates the replay of a run, checking step boundaries against a Bundle.
 type RunReplayer struct {
+	store    vfs.Store
 	bundle   *Bundle
 	replayer *journal.Replayer
 	world    *vfs.World
+	allSteps []Step
 	stepIdx  int
 	effects  int
 	auto     bool
+	subst    *Substitution
 }
 
 // Replay initializes a RunReplayer from a Bundle.
 func Replay(store vfs.Store, bundle *Bundle) (*RunReplayer, error) {
-	if len(bundle.Recording.Steps) == 0 {
+	return ReplayWithSubstitution(store, bundle, nil)
+}
+
+// ReplayWithSubstitution initializes a RunReplayer from a Bundle, optionally applying
+// an in-memory substitution of a recorded effect (FR-5.7).
+// The substitution is strictly in-memory and never alters the original bundle or storage objects.
+// If the substituted effect had streaming chunks (FR-2.8), they are dropped; if its
+// original value was stored in CAS (FR-2.9), the reference is cleared in favor of the
+// substituted in-memory bytes.
+func ReplayWithSubstitution(store vfs.Store, bundle *Bundle, subst *Substitution) (*RunReplayer, error) {
+	allSteps := bundle.Recording.AllSteps()
+	if len(allSteps) == 0 {
 		return nil, fmt.Errorf("bundle has no steps")
 	}
 
+	effects := bundle.Recording.Effects
+	if subst != nil {
+		if subst.Seq < 0 {
+			return nil, fmt.Errorf("invalid effect sequence %d", subst.Seq)
+		}
+		cloned := make([]journal.Entry, len(effects))
+		found := false
+		for i, e := range effects {
+			e.Value = append([]byte(nil), e.Value...)
+			e.Chunks = append([]int(nil), e.Chunks...)
+			if e.Seq == subst.Seq {
+				if subst.Value == nil {
+					e.Value = []byte{}
+				} else {
+					e.Value = append([]byte(nil), subst.Value...)
+				}
+				e.ValueRef = ""
+				e.ValueSize = 0
+				e.Chunks = nil
+				found = true
+			}
+			cloned[i] = e
+		}
+		if !found {
+			return nil, fmt.Errorf("effect sequence %d not found in recording", subst.Seq)
+		}
+		effects = cloned
+	}
+
 	// Initialize the world at the first step
-	rootHex := bundle.Recording.Steps[0].Root
+	rootHex := allSteps[0].Root
 	hBytes, err := hex.DecodeString(rootHex)
 	if err != nil {
 		return nil, fmt.Errorf("invalid root hash in bundle: %w", err)
@@ -114,14 +265,22 @@ func Replay(store vfs.Store, bundle *Bundle) (*RunReplayer, error) {
 	})
 
 	r := &RunReplayer{
+		store:    store,
 		bundle:   bundle,
-		replayer: journal.NewReplayer(bundle.Recording.Effects, resolver),
+		replayer: journal.NewReplayer(effects, resolver),
 		world:    world,
+		allSteps: allSteps,
 		stepIdx:  1, // We start checking from step 1 (step 0 is the init state)
 		auto:     bundle.Recording.Meta[autoStepMetaKey] == "true",
+		subst:    subst,
 	}
 	r.replayer.SetStep(r.stepIdx)
 	return r, nil
+}
+
+// Substitution returns the active effect substitution applied to this replay session, or nil if none.
+func (r *RunReplayer) Substitution() *Substitution {
+	return r.subst
 }
 
 // Replayer returns the underlying effect replayer.
@@ -136,7 +295,7 @@ func (r *RunReplayer) World() *vfs.World {
 
 // CheckComplete reports a step-mismatch divergence when the agent ended before replaying every recorded step and effect.
 func (r *RunReplayer) CheckComplete() error {
-	steps := r.bundle.Recording.Steps
+	steps := r.allSteps
 	if r.stepIdx < len(steps) {
 		return &journal.DivergenceError{
 			Class:   journal.ClassStepMismatch,
@@ -156,13 +315,49 @@ func (r *RunReplayer) CheckComplete() error {
 
 // Step verifies the current world against the next expected step in the bundle.
 func (r *RunReplayer) Step(name string) (Check, error) {
-	if r.stepIdx >= len(r.bundle.Recording.Steps) {
-		return Check{}, &journal.DivergenceError{Class: journal.ClassExhausted, Message: "agent executed more steps than recorded", Step: r.stepIdx}
+	return r.StepWithParent(name, "", nil)
+}
+
+// StepWithActor verifies the current world against the next expected step in the bundle,
+// validating the actor if attributed.
+func (r *RunReplayer) StepWithActor(name, actor string) (Check, error) {
+	return r.StepWithParent(name, actor, nil)
+}
+
+// StepWithParent verifies both top-level and nested step world hashes, actor,
+// and parent step ID during replay (FR-3.10).
+func (r *RunReplayer) StepWithParent(name, actor string, parentID *int) (Check, error) {
+	if r.stepIdx >= len(r.allSteps) {
+		return Check{}, &journal.DivergenceError{
+			Class:   journal.ClassExhausted,
+			Message: "agent executed more steps than recorded",
+			Step:    r.stepIdx,
+		}
 	}
 
-	expectedStep := r.bundle.Recording.Steps[r.stepIdx]
+	expectedStep := r.allSteps[r.stepIdx]
 	if expectedStep.Name != name {
-		return Check{}, &journal.DivergenceError{Class: journal.ClassStepMismatch, Message: fmt.Sprintf("expected %q, got %q", expectedStep.Name, name), Step: r.stepIdx}
+		return Check{}, &journal.DivergenceError{
+			Class:   journal.ClassStepMismatch,
+			Message: fmt.Sprintf("expected %q, got %q", expectedStep.Name, name),
+			Step:    r.stepIdx,
+		}
+	}
+
+	if expectedStep.Actor != "" && actor != "" && expectedStep.Actor != actor {
+		return Check{}, &journal.DivergenceError{
+			Class:   journal.ClassStepMismatch,
+			Message: fmt.Sprintf("step %q expected actor %q, got %q", name, expectedStep.Actor, actor),
+			Step:    r.stepIdx,
+		}
+	}
+
+	if expectedStep.ParentID != nil && parentID != nil && *expectedStep.ParentID != *parentID {
+		return Check{}, &journal.DivergenceError{
+			Class:   journal.ClassStepMismatch,
+			Message: fmt.Sprintf("step %q expected parent_id %d, got %d", name, *expectedStep.ParentID, *parentID),
+			Step:    r.stepIdx,
+		}
 	}
 
 	actualSnap := r.world.Snapshot()
@@ -182,11 +377,69 @@ func (r *RunReplayer) Step(name string) (Check, error) {
 	r.stepIdx++
 	r.replayer.SetStep(r.stepIdx)
 	if !chk.Match {
+		msg := fmt.Sprintf("world hash mismatch: expected %x, got %x", expectedHash[:], actualSnap.Root[:])
+		diffs := worldDiff(r.store, chk.Expected, chk.Actual)
+		if len(diffs) > 0 {
+			msg += " (diff: " + formatFileDiffs(diffs, 10) + ")"
+		}
 		return chk, &journal.DivergenceError{
 			Class:   journal.ClassWorldMismatch,
-			Message: fmt.Sprintf("world hash mismatch: expected %x, got %x", expectedHash[:], actualSnap.Root[:]),
+			Message: msg,
 			Step:    chk.N,
+			Diff:    diffs,
 		}
 	}
 	return chk, nil
+}
+
+func worldDiff(store vfs.Store, expected, actual vfs.Snapshot) []journal.FileDiff {
+	changes, err := vfs.Diff(store, expected, actual)
+	if err != nil || len(changes) == 0 {
+		return nil
+	}
+	slices.SortFunc(changes, func(a, b vfs.Change) int {
+		if c := cmp.Compare(a.Path, b.Path); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Kind, b.Kind)
+	})
+	diffs := make([]journal.FileDiff, 0, len(changes))
+	for _, c := range changes {
+		var kind string
+		switch c.Kind {
+		case vfs.Added:
+			kind = "added"
+		case vfs.Modified:
+			kind = "modified"
+		case vfs.Deleted:
+			kind = "deleted"
+		default:
+			kind = "modified"
+		}
+		diffs = append(diffs, journal.FileDiff{Path: c.Path, Kind: kind})
+	}
+	return diffs
+}
+
+func formatFileDiffs(diffs []journal.FileDiff, limit int) string {
+	n := len(diffs)
+	shown := n
+	if limit > 0 && shown > limit {
+		shown = limit
+	}
+	parts := make([]string, 0, shown+1)
+	for _, d := range diffs[:shown] {
+		prefix := "~"
+		switch d.Kind {
+		case "added":
+			prefix = "+"
+		case "deleted":
+			prefix = "-"
+		}
+		parts = append(parts, prefix+d.Path)
+	}
+	if n > shown {
+		parts = append(parts, fmt.Sprintf("... (+%d more)", n-shown))
+	}
+	return strings.Join(parts, ", ")
 }

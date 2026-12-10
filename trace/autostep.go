@@ -60,7 +60,12 @@ func (r *RunRecorder) RecordEffect(op, key string, fn func() ([]byte, error)) ([
 
 // RecordEffectChunks records a streamed effect with its chunk sizes and, in auto-step mode, closes a step after a tool effect.
 func (r *RunRecorder) RecordEffectChunks(op, key string, fn func() ([]byte, []int, error)) ([]byte, *Step, error) {
-	val, _, err := r.journal.RecordChunks(op, key, fn)
+	return r.RecordEffectChunksWithActor("", op, key, fn)
+}
+
+// RecordEffectChunksWithActor records a streamed effect for an actor and, in auto-step mode, closes a step after a tool effect.
+func (r *RunRecorder) RecordEffectChunksWithActor(actor, op, key string, fn func() ([]byte, []int, error)) ([]byte, *Step, error) {
+	val, _, err := r.journal.RecordChunksWithActor(actor, op, key, fn)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -68,7 +73,7 @@ func (r *RunRecorder) RecordEffectChunks(op, key string, fn func() ([]byte, []in
 		return val, nil, nil
 	}
 	seq := len(r.journal.Entries()) - 1
-	return val, r.addStep(autoStepName(op), autoToolMetadata(op, seq)), nil
+	return val, r.addStep(autoStepName(op), actor, autoToolMetadata(op, seq)), nil
 }
 
 // Finish closes a final auto step for trailing effects or world changes; it is idempotent.
@@ -86,7 +91,7 @@ func (r *RunRecorder) Finish() *Step {
 	if !needsFinal(hasLast, lastEffects, lastRoot, len(r.journal.Entries()), hex.EncodeToString(snap.Root[:])) {
 		return nil
 	}
-	return r.addStep(autoFinalName, autoFinalMetadata())
+	return r.addStep(autoFinalName, "", autoFinalMetadata())
 }
 
 // ReplayEffect replays an effect and, in auto-step mode, verifies the step a tool effect closed.
@@ -97,7 +102,12 @@ func (r *RunReplayer) ReplayEffect(op, key string) ([]byte, error) {
 
 // ReplayEffectChunks replays an effect with its recorded chunk sizes and, in auto-step mode, verifies the step a tool effect closed.
 func (r *RunReplayer) ReplayEffectChunks(op, key string) ([]byte, []int, error) {
-	val, chunks, err := r.replayer.ReplayChunks(op, key)
+	return r.ReplayEffectChunksWithActor("", op, key)
+}
+
+// ReplayEffectChunksWithActor replays an effect for an actor with its recorded chunk sizes and, in auto-step mode, verifies the step a tool effect closed.
+func (r *RunReplayer) ReplayEffectChunksWithActor(actor, op, key string) ([]byte, []int, error) {
+	val, chunks, err := r.replayer.ReplayChunksWithActor(actor, op, key)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -105,7 +115,7 @@ func (r *RunReplayer) ReplayEffectChunks(op, key string) ([]byte, []int, error) 
 	if !r.auto || !isAutoTrigger(op) {
 		return val, chunks, nil
 	}
-	if _, err := r.Step(autoStepName(op)); err != nil {
+	if _, err := r.StepWithActor(autoStepName(op), actor); err != nil {
 		return nil, nil, err
 	}
 	return val, chunks, nil
