@@ -28,7 +28,18 @@ func (h *ReplayHandler) Effect(op, key string, _ []byte) ([]byte, error) {
 
 // EffectWithActor fetches the recorded effect for a specific actor.
 func (h *ReplayHandler) EffectWithActor(actor, op, key string, _ []byte) ([]byte, error) {
-	return h.r.Replayer().ReplayWithActor(actor, op, key)
+	val, _, err := h.r.ReplayEffectChunksWithActor(actor, op, key)
+	return val, err
+}
+
+// EffectChunks fetches the recorded effect and its chunk sizes, ignoring the requested value and chunks.
+func (h *ReplayHandler) EffectChunks(op, key string, _ []byte, _ []int) ([]byte, []int, error) {
+	return h.r.ReplayEffectChunks(op, key)
+}
+
+// EffectChunksWithActor fetches the recorded effect and its chunk sizes for a specific actor.
+func (h *ReplayHandler) EffectChunksWithActor(actor, op, key string, _ []byte, _ []int) ([]byte, []int, error) {
+	return h.r.ReplayEffectChunksWithActor(actor, op, key)
 }
 
 // Step verifies the agent's world against the recording.
