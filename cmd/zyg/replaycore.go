@@ -83,8 +83,8 @@ func agentEndedNormally(waitErr error, killed bool) bool {
 	return errors.Is(waitErr, context.Canceled) || errors.As(waitErr, &exitErr)
 }
 
-func replayBundle(ctx context.Context, path, agentCmd string, timeout time.Duration) replayOutcome {
-	return replayWith(ctx, func(store vfs.Store) (trace.Bundle, error) { return loadBundle(path, store) }, agentCmd, timeout)
+func replayBundle(ctx context.Context, path, agentCmd string, timeout time.Duration, extra ...trace.ImportOption) replayOutcome {
+	return replayWith(ctx, func(store vfs.Store) (trace.Bundle, error) { return loadBundle(path, store, extra...) }, agentCmd, timeout)
 }
 
 // replayRun replays one run of an already opened archive, or the only run of a single-run bundle (named "").

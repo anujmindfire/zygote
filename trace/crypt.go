@@ -35,6 +35,7 @@ type ImportOption func(*importConfig)
 type importConfig struct {
 	identityFile string
 	passphrase   string
+	pubKey       []byte
 }
 
 // WithIdentityFile decrypts an encrypted bundle with the age identities in the named file.
@@ -48,6 +49,13 @@ func WithIdentityFile(path string) ImportOption {
 func WithPassphrase(passphrase string) ImportOption {
 	return func(c *importConfig) {
 		c.passphrase = passphrase
+	}
+}
+
+// WithVerifyKey verifies the bundle's detached Ed25519 signature against the given public key (FR-4.8, OD-7).
+func WithVerifyKey(pubKey []byte) ImportOption {
+	return func(c *importConfig) {
+		c.pubKey = pubKey
 	}
 }
 
