@@ -17,16 +17,21 @@ type RunRecorder struct {
 	steps    []Step
 	meta     map[string]string
 	stepBase int
+	auto     bool
 }
 
 // Record begins a new trace tracking session on top of a store.
-func Record(store vfs.Store) *RunRecorder {
-	return &RunRecorder{
+func Record(store vfs.Store, opts ...Option) *RunRecorder {
+	r := &RunRecorder{
 		world:   vfs.NewWorld(store),
 		journal: journal.NewRecorder(),
 		steps:   make([]Step, 0),
 		meta:    make(map[string]string),
 	}
+	for _, opt := range opts {
+		opt(r)
+	}
+	return r
 }
 
 // Set stores arbitrary string metadata for the run (e.g. model version, commit).
@@ -57,6 +62,14 @@ func (r *RunRecorder) StepWithActor(name, actor string) {
 // StepWithParent captures the current world state and effect count as a named boundary,
 // attributing it to an actor and an optional parent step ID (FR-3.10).
 func (r *RunRecorder) StepWithParent(name, actor string, parentID *int) {
+	r.addStepWithParent(name, actor, parentID, nil)
+}
+
+func (r *RunRecorder) addStep(name, actor string, metadata map[string]string) *Step {
+	return r.addStepWithParent(name, actor, nil, metadata)
+}
+
+func (r *RunRecorder) addStepWithParent(name, actor string, parentID *int, metadata map[string]string) *Step {
 	snap := r.world.Snapshot()
 	effs := len(r.journal.Entries())
 
@@ -67,10 +80,12 @@ func (r *RunRecorder) StepWithParent(name, actor string, parentID *int) {
 		Effects:  effs,
 		Actor:    actor,
 		ParentID: parentID,
+		Metadata: metadata,
 	}
 
 	r.steps = append(r.steps, step)
 	r.stepBase++
+	return &step
 }
 
 // Recording returns the finalized manifest of all steps and effects.
@@ -179,6 +194,8 @@ type RunReplayer struct {
 	world    *vfs.World
 	allSteps []Step
 	stepIdx  int
+	effects  int
+	auto     bool
 	subst    *Substitution
 }
 
@@ -211,7 +228,9 @@ func ReplayWithSubstitution(store vfs.Store, bundle *Bundle, subst *Substitution
 
 		cloned := make([]journal.Entry, len(bundle.Recording.Effects))
 		copy(cloned, bundle.Recording.Effects)
-		cloned[targetIdx].Value = subst.Value
+		cloned[targetIdx].Value = append([]byte(nil), subst.Value...)
+		cloned[targetIdx].ValueRef = ""
+		cloned[targetIdx].ValueSize = 0
 		cloned[targetIdx].Chunks = nil
 		effects = cloned
 	}
@@ -227,17 +246,21 @@ func ReplayWithSubstitution(store vfs.Store, bundle *Bundle, subst *Substitution
 	copy(h[:], hBytes)
 	world := vfs.Fork(store, vfs.Snapshot{Root: h})
 
-	replayer := journal.NewReplayer(effects)
-	replayer.SetStep(1)
+	resolver := journal.WithResolver(func(e journal.Entry) ([]byte, error) {
+		return effectValue(store, e)
+	})
 
-	return &RunReplayer{
+	r := &RunReplayer{
 		bundle:   bundle,
-		replayer: replayer,
+		replayer: journal.NewReplayer(effects, resolver),
 		world:    world,
 		allSteps: allSteps,
 		stepIdx:  1, // We start checking from step 1 (step 0 is the init state)
+		auto:     bundle.Recording.Meta[autoStepMetaKey] == "true",
 		subst:    subst,
-	}, nil
+	}
+	r.replayer.SetStep(r.stepIdx)
+	return r, nil
 }
 
 // Substitution returns the active effect substitution applied to this replay session, or nil if none.
@@ -253,6 +276,26 @@ func (r *RunReplayer) Replayer() *journal.Replayer {
 // World returns the current active world being replayed.
 func (r *RunReplayer) World() *vfs.World {
 	return r.world
+}
+
+// CheckComplete reports a step-mismatch divergence when the agent ended before replaying every recorded step and effect.
+func (r *RunReplayer) CheckComplete() error {
+	steps := r.allSteps
+	if r.stepIdx < len(steps) {
+		return &journal.DivergenceError{
+			Class:   journal.ClassStepMismatch,
+			Message: fmt.Sprintf("agent stopped after step %d of %d", r.stepIdx-1, len(steps)-1),
+			Step:    r.stepIdx,
+		}
+	}
+	if total := len(r.bundle.Recording.Effects); r.effects < total {
+		return &journal.DivergenceError{
+			Class:   journal.ClassStepMismatch,
+			Message: fmt.Sprintf("agent stopped after consuming %d of %d recorded effects", r.effects, total),
+			Step:    r.stepIdx,
+		}
+	}
+	return nil
 }
 
 // Step verifies the current world against the next expected step in the bundle.

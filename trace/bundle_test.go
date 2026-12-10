@@ -550,11 +550,14 @@ func TestWhatIfReplay_WorldDivergence(t *testing.T) {
 	// Step 1: step1
 	r.Step("step1")
 
-	// Effect 1: second model prompt with streaming chunks
-	chunks := [][]byte{[]byte("streaming "), []byte("step-1-code")}
-	eff1, _ := r.Recorder().RecordWithChunks("", "model", "prompt-1", chunks, func() ([]byte, error) {
-		return []byte("streaming step-1-code"), nil
+	// Effect 1: second model prompt with streaming chunks (FR-2.8)
+	chunks := []int{10, 11}
+	eff1, _, err := r.Recorder().RecordChunksWithActor("", "model", "prompt-1", func() ([]byte, []int, error) {
+		return []byte("streaming step-1-code"), chunks, nil
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	_ = r.World().WriteFile("f2.txt", eff1, 0644)
 	// Step 2: step2
 	r.Step("step2")
@@ -766,3 +769,107 @@ func TestWhatIfReplay_InvalidSequenceFailClosed(t *testing.T) {
 		t.Fatalf("unexpected error message: %v", err)
 	}
 }
+
+func TestWhatIfReplay_CASAndEncryptedBundle(t *testing.T) {
+	store1 := vfs.NewMemStore()
+	r := trace.Record(store1)
+	r.Step("init")
+
+	// Effect 0: spilled to CAS (threshold = 8 bytes)
+	eff0, err := r.Recorder().Record("model", "prompt-0", func() ([]byte, error) {
+		return []byte("first-large-cas-effect-value"), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.World().WriteFile("a.txt", eff0, 0644)
+	r.Step("step1")
+
+	// Effect 1: also spilled to CAS + has streaming chunks
+	eff1, _, err := r.Recorder().RecordChunksWithActor("", "model", "prompt-1", func() ([]byte, []int, error) {
+		return []byte("second-large-cas-effect-value"), []int{12, 17}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.World().WriteFile("b.txt", eff1, 0644)
+	r.Step("step2")
+
+	tmpDir := t.TempDir()
+	bundlePath := filepath.Join(tmpDir, "cas_encrypted.zip")
+	const passphrase = "test-whatif-passphrase"
+
+	// Export with CAS spilling (FR-2.9) AND age passphrase encryption (FR-9.6)
+	if err := trace.ExportFile(
+		bundlePath,
+		store1,
+		r.Recording(),
+		trace.WithSpillThreshold(8),
+		trace.WithEncryptionPassphrase(passphrase),
+	); err != nil {
+		t.Fatalf("ExportFile failed: %v", err)
+	}
+
+	rawBefore, err := os.ReadFile(bundlePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Import encrypted bundle
+	store2 := vfs.NewMemStore()
+	bundle, err := trace.ImportFile(bundlePath, store2, trace.WithPassphrase(passphrase))
+	if err != nil {
+		t.Fatalf("ImportFile failed: %v", err)
+	}
+	if bundle.Recording.Effects[0].ValueRef == "" || bundle.Recording.Effects[1].ValueRef == "" {
+		t.Fatalf("expected both effects to be spilled to CAS, got %+v", bundle.Recording.Effects)
+	}
+
+	// Substitute CAS-spilled effect 1 in memory
+	subst := &trace.Substitution{Seq: 1, Value: []byte("substituted-cas-value")}
+	replayer, err := trace.ReplayWithSubstitution(store2, &bundle, subst)
+	if err != nil {
+		t.Fatalf("ReplayWithSubstitution failed: %v", err)
+	}
+
+	// Effect 0 (still CAS-spilled) resolves normally from CAS and Step 1 matches
+	v0, err := replayer.ReplayEffect("model", "prompt-0")
+	if err != nil || string(v0) != "first-large-cas-effect-value" {
+		t.Fatalf("expected CAS effect 0, got %q (err: %v)", string(v0), err)
+	}
+	_ = replayer.World().WriteFile("a.txt", v0, 0644)
+	chk1, err := replayer.Step("step1")
+	if err != nil || !chk1.Match {
+		t.Fatalf("step 1 should match: %v", err)
+	}
+
+	// Effect 1 returns substituted value with chunks cleared
+	v1, chunks1, err := replayer.ReplayEffectChunks("model", "prompt-1")
+	if err != nil {
+		t.Fatalf("ReplayEffectChunks failed: %v", err)
+	}
+	if string(v1) != "substituted-cas-value" || chunks1 != nil {
+		t.Fatalf("expected (%q, nil), got (%q, %v)", "substituted-cas-value", string(v1), chunks1)
+	}
+	_ = replayer.World().WriteFile("b.txt", v1, 0644)
+
+	// Step 2 diverges with world-mismatch
+	_, err = replayer.Step("step2")
+	var divErr *journal.DivergenceError
+	if !errors.As(err, &divErr) || divErr.Class != journal.ClassWorldMismatch || divErr.Step != 2 {
+		t.Fatalf("expected world-mismatch at step 2, got %v", err)
+	}
+
+	// Encrypted bundle on disk and in-memory CAS metadata must remain unmodified
+	rawAfter, err := os.ReadFile(bundlePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(rawBefore, rawAfter) {
+		t.Fatal("encrypted bundle on disk was mutated!")
+	}
+	if bundle.Recording.Effects[1].ValueRef == "" || len(bundle.Recording.Effects[1].Chunks) != 2 {
+		t.Fatalf("original in-memory bundle effect was mutated: %+v", bundle.Recording.Effects[1])
+	}
+}
+

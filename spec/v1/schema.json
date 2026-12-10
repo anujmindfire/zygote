@@ -130,10 +130,18 @@
           "value": {
             "type": "string"
           },
+          "value_ref": {
+            "type": "string"
+          },
+          "value_size": {
+            "type": "integer",
+            "minimum": 0
+          },
           "chunks": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "integer",
+              "minimum": 1
             }
           }
         }

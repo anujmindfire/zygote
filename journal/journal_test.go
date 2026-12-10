@@ -359,12 +359,12 @@ func TestReplay_InterleavedTimeout(t *testing.T) {
 
 func TestReplayer_Substitute(t *testing.T) {
 	rec := journal.NewRecorder()
-	chunks := [][]byte{[]byte("streaming "), []byte("chunk")}
-	_, err := rec.RecordWithChunks("worker-1", "model", "prompt", chunks, func() ([]byte, error) {
-		return []byte("streaming chunk"), nil
+	chunks := []int{10, 5}
+	_, _, err := rec.RecordChunksWithActor("worker-1", "model", "prompt", func() ([]byte, []int, error) {
+		return []byte("streaming chunk"), chunks, nil
 	})
 	if err != nil {
-		t.Fatalf("RecordWithChunks failed: %v", err)
+		t.Fatalf("RecordChunksWithActor failed: %v", err)
 	}
 
 	entries := rec.Entries()
@@ -380,7 +380,7 @@ func TestReplayer_Substitute(t *testing.T) {
 		t.Fatalf("Substitute failed: %v", err)
 	}
 
-	// Verify streaming chunks are dropped (FR-2.8, FR-5.7)
+	// Verify streaming chunks are dropped (FR-2.8, FR-5.7) while original slice is untouched
 	actorEntries := replayer.ActorEntries("worker-1")
 	if len(actorEntries) != 1 {
 		t.Fatalf("expected 1 entry, got %d", len(actorEntries))
@@ -388,17 +388,20 @@ func TestReplayer_Substitute(t *testing.T) {
 	if actorEntries[0].Chunks != nil {
 		t.Fatalf("expected chunks to be nil after substitution, got %v", actorEntries[0].Chunks)
 	}
+	if len(entries[0].Chunks) != 2 {
+		t.Fatalf("original entries slice was mutated: %+v", entries[0])
+	}
 	if string(actorEntries[0].Value) != "what-if replacement" {
 		t.Fatalf("expected substituted value, got %s", string(actorEntries[0].Value))
 	}
 
-	// Replay and verify returned value is substituted
-	val, err := replayer.ReplayWithActor("worker-1", "model", "prompt")
+	// Replay and verify returned value is substituted and chunks are nil
+	val, outChunks, err := replayer.ReplayChunksWithActor("worker-1", "model", "prompt")
 	if err != nil {
-		t.Fatalf("ReplayWithActor failed: %v", err)
+		t.Fatalf("ReplayChunksWithActor failed: %v", err)
 	}
-	if string(val) != "what-if replacement" {
-		t.Fatalf("expected %q, got %q", "what-if replacement", string(val))
+	if string(val) != "what-if replacement" || outChunks != nil {
+		t.Fatalf("expected (%q, nil), got (%q, %v)", "what-if replacement", string(val), outChunks)
 	}
 
 	// Non-existent sequence number fails closed

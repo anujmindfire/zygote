@@ -1,4 +1,4 @@
-.PHONY: all build test lint clean check
+.PHONY: all build test lint clean check bench
 
 all: check build
 
@@ -13,10 +13,15 @@ test:
 	@(cd source/agentos && go test -v -race .)
 	@(cd source/e2b && go test -v -race .)
 	@(cd source/daytona && go test -v -race .)
+	@(cd source/oci && go test -v -race .)
 
 lint:
 	@echo "==> Running golangci-lint..."
 	@golangci-lint run 2>/dev/null || golangci-lint run --no-config -E govet,errcheck,staticcheck,ineffassign,gosec,gocritic,revive,bodyclose,noctx
+
+bench:
+	@echo "==> Running bundle import benchmark (NFR-1.7)..."
+	@go test -run '^$$' -bench BenchmarkImportBundle100k -benchtime=3x ./trace
 
 clean:
 	@echo "==> Cleaning..."

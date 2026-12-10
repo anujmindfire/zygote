@@ -25,17 +25,17 @@ var inspectCmd = &cobra.Command{
 		bundlePath := args[0]
 		store := vfs.NewMemStore()
 
-		var pubKey []byte
+		var extraOpts []trace.ImportOption
 		if inspectVerifyKey != "" {
 			k, err := trace.LoadPublicKey(inspectVerifyKey)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error loading public key: %v\n", err)
 				os.Exit(2)
 			}
-			pubKey = k
+			extraOpts = append(extraOpts, trace.WithVerifyKey(k))
 		}
 
-		bundle, err := trace.ImportVerifiedFile(bundlePath, store, pubKey)
+		bundle, err := loadBundle(bundlePath, store, extraOpts...)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(2)
