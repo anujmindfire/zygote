@@ -17,3 +17,7 @@ The specification format is versioned independently of the Go reference implemen
 - Divergence taxonomy and error classifications (§6).
 - Language-agnostic conformance test fixtures and conformance test runner (`spec/conformance/`).
 - Optional Zstandard (zstd) CAS object compression for storage and bundle archives with transparent decompression (§4.3, FR-4.10).
+- Multi-actor concurrency model with per-actor journal streams, recorded interleaving schedules, and deterministic replay scheduler (§3.1, §5, FR-8.6, OD-4).
+- Hierarchical nested steps for sub-agent timelines (`parent_id`, `children`), tree-view CLI formatting, and comprehensive replay verification (§3.1, §5, FR-3.10).
+- Reusable Adapter Conformance Suite (`source/conformance`, `spec/conformance/adapter`) and Tier C OCI container adapter with full CI validation across all runtime adapters (§8, FR-7.8, NFR-6.4, NFR-6.6).
+- What-If Replay with in-memory effect substitution (`--substitute <seq>=<file>`), chunk invalidation, purity preservation, and stable machine-readable reporting (§5.2, FR-5.7).

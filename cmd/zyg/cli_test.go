@@ -4,10 +4,13 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mindfire/zygote/trace"
@@ -321,4 +324,262 @@ func TestCLIZstdCompression(t *testing.T) {
 	}
 }
 
+func TestCLINestedStepsTree(t *testing.T) {
+	zyg := buildZygBinary(t)
+	tmpDir := t.TempDir()
 
+	bundlePath := filepath.Join(tmpDir, "nested.zip")
+	store := vfs.NewMemStore()
+	r := trace.Record(store)
+	r.Set("agent", "tree-agent")
+
+	r.Step("init") // N: 0
+	parentID := 1
+	r.Step("plan_workflow")                                        // N: 1
+	r.StepWithParent("fetch_data", "sub-worker-1", &parentID)      // N: 2, child of 1
+	r.StepWithParent("process_records", "sub-worker-2", &parentID) // N: 3, child of 1
+	r.Step("finalize_output")                                      // N: 4
+
+	rec := r.Recording()
+	if err := trace.ExportFile(bundlePath, store, rec); err != nil {
+		t.Fatalf("ExportFile failed: %v", err)
+	}
+
+	cmd := exec.Command(zyg, "steps", bundlePath)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("zyg steps failed: %v\noutput: %s", err, string(out))
+	}
+
+	outStr := string(out)
+	if !bytes.Contains(out, []byte("init")) || !bytes.Contains(out, []byte("plan_workflow")) {
+		t.Fatalf("missing top-level steps in output: %s", outStr)
+	}
+
+	// Verify tree-view indentation and branch connectors for nested sub-steps
+	if !bytes.Contains(out, []byte("├── fetch_data")) {
+		t.Errorf("expected branch connector '├── fetch_data' in tree output, got:\n%s", outStr)
+	}
+	if !bytes.Contains(out, []byte("└── process_records")) {
+		t.Errorf("expected leaf branch connector '└── process_records' in tree output, got:\n%s", outStr)
+	}
+	if !bytes.Contains(out, []byte("[sub-worker-1]")) || !bytes.Contains(out, []byte("[sub-worker-2]")) {
+		t.Errorf("expected actor attribution in output, got:\n%s", outStr)
+	}
+}
+
+func TestCLIWhatIfReplay(t *testing.T) {
+	zyg := buildZygBinary(t)
+	tmpDir := t.TempDir()
+
+	// 1. Create a bundle with 2 steps and 1 effect:
+	// Step 0: init
+	// Effect 0: op "model", key "greeting", value "Hello, original!"
+	// Step 1: finish
+	bundlePath := filepath.Join(tmpDir, "whatif_cli.zip")
+	store := vfs.NewMemStore()
+	r := trace.Record(store)
+	r.Set("agent", "whatif-cli-agent")
+	r.Step("init")
+	_, err := r.Recorder().Record("model", "greeting", func() ([]byte, error) {
+		return []byte("Hello, original!"), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.Recorder().Record("tool:find", "k1", func() ([]byte, error) {
+		return []byte("file.txt"), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Step("finish")
+	rec := r.Recording()
+	if err := trace.ExportFile(bundlePath, store, rec); err != nil {
+		t.Fatal(err)
+	}
+
+	bundleBytesBefore, err := os.ReadFile(bundlePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Create the agent script:
+	// Reads effect greeting.
+	// If value is "Hello, substituted!", diverges by asking for op "tool:bash"
+	// If value is "Hello, original!", requests recorded effect 1 and sends step "finish".
+	agentScriptPath := filepath.Join(tmpDir, "agent.py")
+	agentScript := `import sys, json, base64
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+def recv():
+    line = sys.stdin.readline()
+    if not line:
+        return {}
+    return json.loads(line)
+
+send({"jsonrpc": "2.0", "id": 1, "method": "handshake", "params": {"version": 1}})
+_ = recv()
+
+send({"jsonrpc": "2.0", "id": 2, "method": "effect", "params": {"op": "model", "key": "greeting"}})
+res = recv()
+val = base64.b64decode(res.get("result", {}).get("value", "")).decode("utf-8")
+
+if "substituted" in val:
+    send({"jsonrpc": "2.0", "id": 3, "method": "effect", "params": {"op": "tool:bash", "key": "unexpected"}})
+    _ = recv()
+else:
+    send({"jsonrpc": "2.0", "id": 3, "method": "effect", "params": {"op": "tool:find", "key": "k1"}})
+    _ = recv()
+    send({"jsonrpc": "2.0", "id": 4, "method": "step", "params": {"name": "finish"}})
+    _ = recv()
+`
+	if err := os.WriteFile(agentScriptPath, []byte(agentScript), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	substFilePath := filepath.Join(tmpDir, "subst.txt")
+	if err := os.WriteFile(substFilePath, []byte("Hello, substituted!"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// A. Normal replay without substitution -> Match
+	cmdMatch := exec.Command(zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--json")
+	outMatch, err := cmdMatch.CombinedOutput()
+	if err != nil {
+		t.Fatalf("zyg replay match failed: %v\noutput: %s", err, string(outMatch))
+	}
+	var matchRes map[string]any
+	if err := json.Unmarshal(outMatch, &matchRes); err != nil {
+		t.Fatalf("failed to parse match json: %v\noutput: %s", err, string(outMatch))
+	}
+	if matchRes["status"] != "match" {
+		t.Fatalf("expected status 'match', got: %v", matchRes["status"])
+	}
+	if _, hasSubst := matchRes["substitution"]; hasSubst {
+		t.Fatalf("expected substitution field omitted when --substitute not provided, got: %s", string(outMatch))
+	}
+
+	// B. Replay with substitution -> Effect divergence at step 1 (--json)
+	substFlag := fmt.Sprintf("0=%s", substFilePath)
+	cmdSubst := exec.Command(zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--substitute", substFlag, "--json")
+	outSubst, err := cmdSubst.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected divergence exit code 1, but got success: %s", string(outSubst))
+	}
+	if cmdSubst.ProcessState.ExitCode() != 1 {
+		t.Fatalf("expected exit code 1, got %d", cmdSubst.ProcessState.ExitCode())
+	}
+
+	var divRes map[string]any
+	if err := json.Unmarshal(outSubst, &divRes); err != nil {
+		t.Fatalf("failed to parse divergence json: %v\noutput: %s", err, string(outSubst))
+	}
+	if divRes["status"] != "diverged" {
+		t.Fatalf("expected status 'diverged', got: %v", divRes["status"])
+	}
+	if divRes["class"] != "effect-mismatch" {
+		t.Fatalf("expected class 'effect-mismatch', got: %v", divRes["class"])
+	}
+	substField, ok := divRes["substitution"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected substitution object in json output, got: %v", divRes["substitution"])
+	}
+	if int(substField["seq"].(float64)) != 0 || int(substField["bytes"].(float64)) != len("Hello, substituted!") {
+		t.Fatalf("unexpected substitution payload: %v", substField)
+	}
+
+	// B2. Replay with substitution in human-readable mode (non-JSON)
+	cmdSubstText := exec.Command(zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--substitute", substFlag)
+	outSubstText, err := cmdSubstText.CombinedOutput()
+	if err == nil || cmdSubstText.ProcessState.ExitCode() != 1 {
+		t.Fatalf("expected exit code 1 in text mode, err=%v, out=%s", err, string(outSubstText))
+	}
+	if !strings.Contains(string(outSubstText), "Substituted effect 0 with") {
+		t.Fatalf("expected substitution notice in text output, got: %s", string(outSubstText))
+	}
+	if !strings.Contains(string(outSubstText), "DIVERGENCE DETECTED [effect-mismatch]") {
+		t.Fatalf("expected divergence notice in text output, got: %s", string(outSubstText))
+	}
+
+	// B3. Replay with substitution on a signed + Zstandard-compressed bundle (--verify-key + --substitute)
+	pub, priv, err := trace.GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubKeyPath := filepath.Join(tmpDir, "whatif.pub")
+	if err := os.WriteFile(pubKeyPath, pub, 0600); err != nil {
+		t.Fatal(err)
+	}
+	signedCompressedPath := filepath.Join(tmpDir, "whatif_signed_zstd.zip")
+	if err := trace.ExportBundle(signedCompressedPath, store, rec, trace.ExportOptions{
+		PrivateKey: priv,
+		Compress:   true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cmdSignedSubst := exec.Command(zyg, "replay", signedCompressedPath, "--agent", "python3 "+agentScriptPath, "--verify-key", pubKeyPath, "--substitute", substFlag, "--json")
+	outSignedSubst, err := cmdSignedSubst.CombinedOutput()
+	if err == nil || cmdSignedSubst.ProcessState.ExitCode() != 1 {
+		t.Fatalf("expected divergence exit code 1 on signed+compressed bundle, err=%v, out=%s", err, string(outSignedSubst))
+	}
+	var signedDivRes map[string]any
+	if err := json.Unmarshal(outSignedSubst, &signedDivRes); err != nil {
+		t.Fatalf("failed to parse json on signed+compressed bundle: %v\noutput: %s", err, string(outSignedSubst))
+	}
+	if signedDivRes["status"] != "diverged" || signedDivRes["class"] != "effect-mismatch" {
+		t.Fatalf("unexpected result on signed+compressed bundle: %v", signedDivRes)
+	}
+
+	// C. Bundle archive must not have been mutated
+	bundleBytesAfter, err := os.ReadFile(bundlePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(bundleBytesBefore, bundleBytesAfter) {
+		t.Fatal("bundle file was mutated on disk during what-if replay!")
+	}
+
+	// D. Validation failures:
+	// D1. Non-existent sequence number
+	cmdBadSeq := exec.Command(zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--substitute", "42="+substFilePath, "--json")
+	outBadSeq, err := cmdBadSeq.CombinedOutput()
+	if err == nil {
+		t.Fatal("expected failure on non-existent seq")
+	}
+	if cmdBadSeq.ProcessState.ExitCode() != 2 {
+		t.Fatalf("expected exit code 2 on non-existent seq, got %d", cmdBadSeq.ProcessState.ExitCode())
+	}
+	if !strings.Contains(string(outBadSeq), "effect sequence 42 not found") {
+		t.Fatalf("unexpected error: %s", string(outBadSeq))
+	}
+
+	// D2. Malformed substitute flag
+	cmdBadFormat := exec.Command(zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--substitute", "invalid-format", "--json")
+	outBadFormat, err := cmdBadFormat.CombinedOutput()
+	if err == nil {
+		t.Fatal("expected failure on malformed flag")
+	}
+	if cmdBadFormat.ProcessState.ExitCode() != 2 {
+		t.Fatalf("expected exit code 2 on malformed flag, got %d", cmdBadFormat.ProcessState.ExitCode())
+	}
+	if !strings.Contains(string(outBadFormat), "invalid --substitute format") {
+		t.Fatalf("unexpected error message: %s", string(outBadFormat))
+	}
+
+	// D3. Missing file
+	cmdMissingFile := exec.Command(zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--substitute", "0=/nonexistent/path/file.txt", "--json")
+	outMissingFile, err := cmdMissingFile.CombinedOutput()
+	if err == nil {
+		t.Fatal("expected failure on missing file")
+	}
+	if cmdMissingFile.ProcessState.ExitCode() != 2 {
+		t.Fatalf("expected exit code 2 on missing file, got %d", cmdMissingFile.ProcessState.ExitCode())
+	}
+	if !strings.Contains(string(outMissingFile), "error reading substitution file") {
+		t.Fatalf("unexpected error message: %s", string(outMissingFile))
+	}
+}

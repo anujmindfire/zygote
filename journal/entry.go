@@ -7,6 +7,8 @@ import "fmt"
 // This struct strictly conforms to the zygote SRS format specification.
 type Entry struct {
 	Seq       int    `json:"seq"`
+	Actor     string `json:"actor,omitempty"`
+	ActorSeq  int    `json:"actor_seq,omitempty"`
 	Op        string `json:"op"`  // e.g., "model", "clock", "tool:<name>", "http"
 	Key       string `json:"key"` // request identity within the category
 	Value     []byte `json:"value,omitempty"`

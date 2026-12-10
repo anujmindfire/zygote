@@ -140,6 +140,20 @@ The manifest is written to `trace.json` within each run recording and bundle.
             "description": "64-character lowercase hexadecimal BLAKE3 root hash"
           },
           "effects": { "type": "integer", "minimum": 0 },
+          "actor": {
+            "type": "string",
+            "description": "Optional actor/thread identifier attributing the step"
+          },
+          "parent_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Optional parent step ID (n) for hierarchical sub-agent steps"
+          },
+          "children": {
+            "type": "array",
+            "items": { "type": "object" },
+            "description": "Nested child sub-steps executed under this step"
+          },
           "metadata": {
             "type": "object",
             "additionalProperties": { "type": "string" }
@@ -153,7 +167,9 @@ The manifest is written to `trace.json` within each run recording and bundle.
         "type": "object",
         "required": ["seq", "op", "key", "value"],
         "properties": {
-          "seq": { "type": "integer", "minimum": 0 },
+          "seq": { "type": "integer", "minimum": 0, "description": "Global interleaving sequence index" },
+          "actor": { "type": "string", "description": "Actor/thread identifier" },
+          "actor_seq": { "type": "integer", "minimum": 0, "description": "Per-actor monotonically increasing sequence index" },
           "op": { "type": "string" },
           "key": { "type": "string" },
           "value": {
@@ -247,7 +263,9 @@ Interception boundary for non-deterministic external calls (LLM completions, ran
   {
     "op": "model",
     "key": "prompt-hash-or-id",
-    "value": "base64-bytes-on-record"
+    "value": "base64-bytes-on-record",
+    "actor": "worker-1",
+    "thread_id": "optional-alias-for-actor"
   }
   ```
 - **Result:**
@@ -257,15 +275,17 @@ Interception boundary for non-deterministic external calls (LLM completions, ran
   }
   ```
 - **Semantics:**
-  - **On Record:** Agent invokes external effect, sends value to harness. Harness appends to journal and returns value.
-  - **On Replay:** Agent calls harness with `op` and `key`. Harness checks next sequential entry. If matching, harness returns recorded `value` (the external function is **never invoked**). If mismatched or exhausted, harness aborts and triggers divergence.
+  - **On Record:** Agent invokes external effect, sends value to harness. Harness appends to per-actor journal stream and global interleaving schedule, returning the value.
+  - **On Replay:** Agent calls harness with `op`, `key`, and optional `actor`. In `SchedulerStrict` (default), harness coordinates requests via the recorded interleaving schedule, waiting for the designated actor's turn. If matching, harness returns recorded `value` (the external function is **never invoked**). If mismatched or exhausted, harness aborts and triggers divergence.
 
 #### 3. `step`
 Marks a logical checkpoint boundary and compares or captures world state.
 - **Params:**
   ```json
   {
-    "name": "plan_phase"
+    "name": "plan_phase",
+    "actor": "worker-1",
+    "parent_id": 0
   }
   ```
 - **Result:**
@@ -277,8 +297,21 @@ Marks a logical checkpoint boundary and compares or captures world state.
   }
   ```
 - **Semantics:**
-  - **On Record:** Captures current filesystem world hash and step metadata.
-  - **On Replay:** Verifies actual replayed world hash against recorded step root.
+  - **On Record:** Harness snapshots the current Virtual File System root hash, captures step boundary, and records optional actor attribution and hierarchical parent step ID (FR-3.10).
+  - **On Replay:** Harness compares the replayed root hash, actor, and parent ID against the recorded step boundary. If unequal, triggers `world-mismatch` or `step-mismatch`.
+
+### 5.1 Multi-Actor Concurrency & Interleaving Model (OD-4, §8.6)
+In multi-agent and multi-threaded agent systems, concurrent actors submit non-deterministic effects in interleaved order:
+1. **Per-Actor Streams:** Each actor's effects form an independent, ordered sequence with `actor_seq` (0, 1, 2...).
+2. **Recorded Interleaving Schedule:** The global effect log preserves the exact interleaving order `seq` (0, 1, 2...).
+3. **Deterministic Replay Scheduler:** When multiple actors issue concurrent requests during replay, the scheduler substitutes effects according to the recorded interleaving schedule, ensuring deterministic replay regardless of thread timing variations.
+
+### 5.2 What-If Replay with Effect Substitution (FR-5.7)
+What-if replay allows evaluating alternate agent behavior by substituting an effect value in memory (`zyg replay <bundle> --substitute <seq>=<file>`):
+1. **In-Memory Only:** The substitution occurs strictly in memory during replay. The original bundle archive and storage objects are never mutated (PR-2).
+2. **Streaming Chunk Invalidation:** If the original effect had streaming chunks (FR-2.8), they are cleared for the substituted value.
+3. **Purity Preservation:** Replay stays pure (PR-1, FR-5.4) with zero model or network calls. Steps before the substituted effect must match. Divergence downstream is reported at the exact step where world hash or effect sequence differs.
+4. **Stable Schema:** Replay machine-readable JSON output (`--json`) includes substitution details (`seq` and `bytes`) while keeping the schema backwards-compatible and stable (FR-5.6).
 
 ---
 
@@ -304,3 +337,23 @@ A conforming implementation of Zygote:
 2. Must validate bundles per §4, accepting valid bundles and rejecting corrupt, truncated, or traversal bundles matching fixtures in `spec/conformance/bundles/`.
 3. Must reproduce the exact divergence classification verdicts on replaying recordings in `spec/conformance/recordings/`.
 4. Must pass all test vectors in `spec/conformance/` without error.
+5. Must validate Source adapters against the Adapter Conformance Suite (`source/conformance` or `spec/conformance/adapter`, FR-7.8).
+
+---
+
+## 8. Source Adapter Conformance (FR-7.8, §8.5, §11.5)
+
+To guarantee universal runtime-agnostic recording across sandboxes and environments (localdir, agentOS, E2B, Daytona, OCI):
+1. **Load and Apply Roundtrip:**
+   - `Load(ctx, w)` must faithfully ingest environment state into `vfs.World`.
+   - `Apply(ctx, w)` must apply mutations from `vfs.World` back to the target sandbox or directory.
+2. **Path Traversal Protection (FR-7.5, NFR-4.1):**
+   - Adapters must strictly reject directory traversals (`..`), absolute path escapes, and null-byte injection during `Apply` with `source.ErrPathEscape`.
+3. **Boundaries and Exclusions (FR-7.2, FR-7.3):**
+   - Files exceeding `MaxFileSize` must be skipped and recorded in `ExcludedPaths`.
+   - Paths matching `ExcludeGlobs` patterns must be skipped.
+4. **Honest Fidelity Declaration (FR-7.7):**
+   - Must export a valid `Fidelity` declaration with tier `TierA`, `TierB`, or `TierC`.
+   - `limitations` must document non-captured capabilities (e.g., file permissions, transient memory, MaxFileSize, exclude globs).
+5. **Context Responsiveness:**
+   - Both `Load` and `Apply` must immediately abort when context is canceled.

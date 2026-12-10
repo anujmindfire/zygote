@@ -77,6 +77,19 @@
             "type": "integer",
             "minimum": 0
           },
+          "actor": {
+            "type": "string"
+          },
+          "parent_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
           "metadata": {
             "type": "object",
             "additionalProperties": {
@@ -101,6 +114,13 @@
             "type": "integer",
             "minimum": 0
           },
+          "actor": {
+            "type": "string"
+          },
+          "actor_seq": {
+            "type": "integer",
+            "minimum": 0
+          },
           "op": {
             "type": "string"
           },
@@ -109,6 +129,20 @@
           },
           "value": {
             "type": "string"
+          },
+          "value_ref": {
+            "type": "string"
+          },
+          "value_size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "chunks": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
           }
         }
       }

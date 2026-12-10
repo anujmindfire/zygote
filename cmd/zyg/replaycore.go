@@ -84,15 +84,19 @@ func agentEndedNormally(waitErr error, killed bool) bool {
 }
 
 func replayBundle(ctx context.Context, path, agentCmd string, timeout time.Duration, extra ...trace.ImportOption) replayOutcome {
-	return replayWith(ctx, func(store vfs.Store) (trace.Bundle, error) { return loadBundle(path, store, extra...) }, agentCmd, timeout)
+	return replayBundleWithSubstitution(ctx, path, agentCmd, timeout, nil, extra...)
+}
+
+func replayBundleWithSubstitution(ctx context.Context, path, agentCmd string, timeout time.Duration, subst *trace.Substitution, extra ...trace.ImportOption) replayOutcome {
+	return replayWith(ctx, func(store vfs.Store) (trace.Bundle, error) { return loadBundle(path, store, extra...) }, agentCmd, timeout, subst)
 }
 
 // replayRun replays one run of an already opened archive, or the only run of a single-run bundle (named "").
 func replayRun(ctx context.Context, a *trace.Archive, run, agentCmd string, timeout time.Duration) replayOutcome {
-	return replayWith(ctx, func(store vfs.Store) (trace.Bundle, error) { return a.ImportRun(run, store) }, agentCmd, timeout)
+	return replayWith(ctx, func(store vfs.Store) (trace.Bundle, error) { return a.ImportRun(run, store) }, agentCmd, timeout, nil)
 }
 
-func replayWith(ctx context.Context, load func(vfs.Store) (trace.Bundle, error), agentCmd string, timeout time.Duration) replayOutcome {
+func replayWith(ctx context.Context, load func(vfs.Store) (trace.Bundle, error), agentCmd string, timeout time.Duration, subst *trace.Substitution) replayOutcome {
 	store := vfs.NewMemStore()
 
 	bundle, err := load(store)
@@ -100,7 +104,7 @@ func replayWith(ctx context.Context, load func(vfs.Store) (trace.Bundle, error),
 		return failedReplay(verdictInvalid, stageImport, err)
 	}
 
-	r, err := trace.Replay(store, &bundle)
+	r, err := trace.ReplayWithSubstitution(store, &bundle, subst)
 	if err != nil {
 		return failedReplay(verdictInvalid, stageInit, err)
 	}
