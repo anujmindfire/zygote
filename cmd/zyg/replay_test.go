@@ -4,6 +4,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mindfire/zygote/trace"
+	"github.com/mindfire/zygote/vfs"
 )
 
 func replayFixture(t *testing.T) string {
@@ -86,5 +89,50 @@ func TestReplayAgentSkippedTrailingEffect(t *testing.T) {
 	res := runZygSplit(t, nil, "replay", bundle, "--agent", short)
 	if res.code != 1 || !strings.Contains(res.stderr, "[step-mismatch]") || !strings.Contains(res.stderr, "agent stopped after consuming 1 of 2 recorded effects") {
 		t.Fatalf("exit %d: %s", res.code, res.stderr)
+	}
+}
+
+func TestReplayWorldMismatchIncludesFileDiff(t *testing.T) {
+	requireShell(t)
+	store := vfs.NewMemStore()
+	rec := trace.Record(store)
+	if err := rec.World().WriteFile("out.txt", []byte("before"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec.Step("init")
+	if err := rec.World().WriteFile("out.txt", []byte("after"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.World().WriteFile("extra.txt", []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec.Step("act")
+
+	bundle := filepath.Join(t.TempDir(), "world-diff.zip")
+	if err := trace.ExportFile(bundle, store, rec.Recording()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Replaying an agent that closes "act" without changing the init world produces a world-mismatch.
+	agent := fakeAgent(t, "step|act")
+
+	resText := runZygSplit(t, nil, "replay", bundle, "--agent", agent)
+	if resText.code != 1 {
+		t.Fatalf("exit %d, want 1\nstdout: %s\nstderr: %s", resText.code, resText.stdout, resText.stderr)
+	}
+	for _, want := range []string{"[world-mismatch] at step 1:", "-extra.txt", "~out.txt"} {
+		if !strings.Contains(resText.stderr, want) {
+			t.Fatalf("expected %q in stderr %q", want, resText.stderr)
+		}
+	}
+
+	resJSON := runZygSplit(t, nil, "replay", bundle, "--agent", agent, "--json")
+	if resJSON.code != 1 {
+		t.Fatalf("exit %d, want 1\nstdout: %s\nstderr: %s", resJSON.code, resJSON.stdout, resJSON.stderr)
+	}
+	for _, want := range []string{`"class":"world-mismatch"`, `"diff":[{"path":"extra.txt","kind":"deleted"},{"path":"out.txt","kind":"modified"}]`} {
+		if !strings.Contains(resJSON.stdout, want) {
+			t.Fatalf("expected %q in json stdout %q", want, resJSON.stdout)
+		}
 	}
 }

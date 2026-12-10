@@ -7,6 +7,8 @@ import "fmt"
 // This struct strictly conforms to the zygote SRS format specification.
 type Entry struct {
 	Seq       int    `json:"seq"`
+	Actor     string `json:"actor,omitempty"`
+	ActorSeq  int    `json:"actor_seq,omitempty"`
 	Op        string `json:"op"`  // e.g., "model", "clock", "tool:<name>", "http"
 	Key       string `json:"key"` // request identity within the category
 	Value     []byte `json:"value,omitempty"`
@@ -54,12 +56,19 @@ const (
 	ClassUninstrumented DivergenceClass = "uninstrumented"
 )
 
+// FileDiff describes a single file-level change at a diverging world step (FR-5.3).
+type FileDiff struct {
+	Path string `json:"path"`
+	Kind string `json:"kind"` // "added", "modified", or "deleted"
+}
+
 // DivergenceError is returned during replay when an agent's behavior deviates
 // from the recorded timeline.
 type DivergenceError struct {
 	Class   DivergenceClass
 	Message string
-	Step    int // the step number where divergence occurred
+	Step    int        // the step number where divergence occurred
+	Diff    []FileDiff // file-level changes for world-mismatch divergences (FR-5.3)
 }
 
 func (e *DivergenceError) Error() string {
