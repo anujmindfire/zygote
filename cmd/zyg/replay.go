@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/mindfire/zygote/trace"
 	"github.com/spf13/cobra"
 )
 
 var (
-	replayAgent string
-	replayJSON  bool
+	replayAgent     string
+	replayJSON      bool
+	replayVerifyKey string
 )
 
 type divergenceOutput struct {
@@ -82,12 +84,26 @@ var replayCmd = &cobra.Command{
 			fmt.Fprintln(os.Stderr, "Error: --agent is required")
 			os.Exit(3)
 		}
-		os.Exit(printReplayOutcome(replayBundle(context.Background(), args[0], replayAgent, 0)))
+		var extraOpts []trace.ImportOption
+		if replayVerifyKey != "" {
+			k, err := trace.LoadPublicKey(replayVerifyKey)
+			if err != nil {
+				if replayJSON {
+					fmt.Printf(`{"status":"error","message":%q}`+"\n", err.Error())
+				} else {
+					fmt.Fprintf(os.Stderr, "Error loading public key: %v\n", err)
+				}
+				os.Exit(2)
+			}
+			extraOpts = append(extraOpts, trace.WithVerifyKey(k))
+		}
+		os.Exit(printReplayOutcome(replayBundle(context.Background(), args[0], replayAgent, 0, extraOpts...)))
 	},
 }
 
 func init() {
 	replayCmd.Flags().StringVar(&replayAgent, "agent", "", "Agent command to run")
 	replayCmd.Flags().BoolVar(&replayJSON, "json", false, "Output machine-readable JSON")
+	replayCmd.Flags().StringVar(&replayVerifyKey, "verify-key", "", "Public key file to verify bundle signature")
 	rootCmd.AddCommand(replayCmd)
 }

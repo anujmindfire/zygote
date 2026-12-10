@@ -23,12 +23,20 @@ type exportConfig struct {
 	encrypt    bool
 	recipients []string
 	passphrase string
+	privKey    []byte
 }
 
 // WithSpillThreshold sets the size above which effect values are stored by hash; zero keeps the default and a negative value never spills.
 func WithSpillThreshold(n int) ExportOption {
 	return func(c *exportConfig) {
 		c.threshold = n
+	}
+}
+
+// WithSigningKey signs the canonicalized manifest (trace.json per RFC 8785) with an Ed25519 private key (FR-4.8, OD-7).
+func WithSigningKey(privKey []byte) ExportOption {
+	return func(c *exportConfig) {
+		c.privKey = privKey
 	}
 }
 

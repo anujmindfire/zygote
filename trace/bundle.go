@@ -46,7 +46,7 @@ func ExportFile(filename string, store vfs.Store, rec Recording, opts ...ExportO
 
 	if cfg.encrypt {
 		return writeEncrypted(filename, recipients, func(w io.Writer) error {
-			return writeZip(w, store, rec, effectObjects)
+			return writeZip(w, store, rec, effectObjects, cfg.privKey)
 		})
 	}
 
@@ -56,10 +56,19 @@ func ExportFile(filename string, store vfs.Store, rec Recording, opts ...ExportO
 	}
 	defer f.Close() //nolint:errcheck
 
-	return writeZip(f, store, rec, effectObjects)
+	return writeZip(f, store, rec, effectObjects, cfg.privKey)
 }
 
-func writeZip(w io.Writer, store vfs.Store, rec Recording, effectObjects map[vfs.Hash][]byte) error {
+// ExportSignedFile writes a zip bundle with an optional detached Ed25519 signature
+// over the canonicalized manifest (trace.json per RFC 8785) (FR-4.8, OD-7).
+func ExportSignedFile(filename string, store vfs.Store, rec Recording, privKey []byte, opts ...ExportOption) error {
+	if len(privKey) > 0 {
+		opts = append(append([]ExportOption(nil), opts...), WithSigningKey(privKey))
+	}
+	return ExportFile(filename, store, rec, opts...)
+}
+
+func writeZip(w io.Writer, store vfs.Store, rec Recording, effectObjects map[vfs.Hash][]byte, privKey []byte) error {
 	zw := zip.NewWriter(w)
 
 	// 1. Write canonical JSON manifest
@@ -67,7 +76,7 @@ func writeZip(w io.Writer, store vfs.Store, rec Recording, effectObjects map[vfs
 	if err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(rec, "", "  ") // RFC 8785 canonicalization happens at signing M4
+	b, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -75,7 +84,22 @@ func writeZip(w io.Writer, store vfs.Store, rec Recording, effectObjects map[vfs
 		return err
 	}
 
-	// 2. Identify all reachable objects
+	// 2. If private key provided, sign canonical manifest and write "signature" entry
+	if len(privKey) > 0 {
+		sig, err := SignManifest(rec, privKey)
+		if err != nil {
+			return fmt.Errorf("signing manifest: %w", err)
+		}
+		sigFile, err := zw.Create("signature")
+		if err != nil {
+			return err
+		}
+		if _, err := sigFile.Write(sig); err != nil {
+			return err
+		}
+	}
+
+	// 3. Identify all reachable objects
 	var snaps []vfs.Snapshot
 	for _, step := range rec.Steps {
 		var h vfs.Hash
@@ -101,7 +125,7 @@ func writeZip(w io.Writer, store vfs.Store, rec Recording, effectObjects map[vfs
 	}
 	slices.SortFunc(hashes, func(a, b vfs.Hash) int { return bytes.Compare(a[:], b[:]) })
 
-	// 3. Write objects
+	// 4. Write objects
 	for _, hash := range hashes {
 		if hash == vfs.EmptyTreeHash {
 			continue
@@ -141,16 +165,42 @@ func ImportFile(filename string, store vfs.Store, opts ...ImportOption) (Bundle,
 	if f := findEntry(zr, runsIndexName); f != nil {
 		return Bundle{}, multiRunError(f)
 	}
-	return importZip(zr, store)
+	return importZip(zr, store, cfg.pubKey)
 }
 
-func importZip(r *zip.Reader, store vfs.Store) (Bundle, error) {
+// ImportVerifiedFile reads a zip bundle, cryptographically validates every object's
+// integrity, checks reachability, and optionally verifies the detached Ed25519 signature
+// against the provided public key (if pubKey is non-empty).
+// If pubKey is provided and the bundle has no signature, ErrNoSignature is returned.
+// If pubKey is provided and the signature does not match, ErrInvalidSignature is returned.
+func ImportVerifiedFile(filename string, store vfs.Store, pubKey []byte, opts ...ImportOption) (Bundle, error) {
+	if len(pubKey) > 0 {
+		opts = append(append([]ImportOption(nil), opts...), WithVerifyKey(pubKey))
+	}
+	return ImportFile(filename, store, opts...)
+}
+
+func importZip(r *zip.Reader, store vfs.Store, pubKey []byte) (Bundle, error) {
 	var rec Recording
+	var signature []byte
 
 	// 1. Read objects and verify integrity (FR-4.3)
 	for _, f := range r.File {
 		if strings.Contains(f.Name, "..") || strings.HasPrefix(f.Name, "/") || strings.HasPrefix(f.Name, "\\") {
 			return Bundle{}, ErrPathTraversal
+		}
+		if f.Name == "signature" {
+			rc, err := f.Open()
+			if err != nil {
+				return Bundle{}, err
+			}
+			sigBytes, err := io.ReadAll(rc)
+			_ = rc.Close()
+			if err != nil {
+				return Bundle{}, err
+			}
+			signature = sigBytes
+			continue
 		}
 		if f.Name == "trace.json" {
 			rc, err := f.Open()
@@ -213,5 +263,16 @@ func importZip(r *zip.Reader, store vfs.Store) (Bundle, error) {
 		}
 	}
 
-	return Bundle{Recording: rec, Store: store}, nil
+	verified := false
+	if len(pubKey) > 0 {
+		if len(signature) == 0 {
+			return Bundle{Recording: rec, Store: store, Signature: signature}, ErrNoSignature
+		}
+		if !VerifyManifest(rec, signature, pubKey) {
+			return Bundle{Recording: rec, Store: store, Signature: signature}, ErrInvalidSignature
+		}
+		verified = true
+	}
+
+	return Bundle{Recording: rec, Store: store, Signature: signature, Verified: verified}, nil
 }

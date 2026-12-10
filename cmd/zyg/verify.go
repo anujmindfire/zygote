@@ -1,3 +1,4 @@
+// Package main provides the CLI for Zygote.
 package main
 
 import (
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mindfire/zygote/trace"
+	"github.com/mindfire/zygote/vfs"
 	"github.com/spf13/cobra"
 )
 
@@ -27,7 +30,38 @@ var (
 	verifyApprove   []string
 	verifyReason    string
 	verifyMarkdown  string
+	verifyKey       string
 )
+
+func runVerifyBundle(bundlePath string) int {
+	store := vfs.NewMemStore()
+
+	var extraOpts []trace.ImportOption
+	if verifyKey != "" {
+		k, err := trace.LoadPublicKey(verifyKey)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error loading public key: %v\n", err)
+			return 2
+		}
+		extraOpts = append(extraOpts, trace.WithVerifyKey(k))
+	}
+
+	bundle, err := loadBundle(bundlePath, store, extraOpts...)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Verification failed: %v\n", err)
+		return 2
+	}
+
+	switch {
+	case verifyKey != "":
+		fmt.Printf("Bundle verified successfully. Signature: valid (verified with %s)\n", verifyKey)
+	case len(bundle.Signature) > 0:
+		fmt.Println("Bundle integrity valid. Signature: present (unverified, provide --verify-key to verify)")
+	default:
+		fmt.Println("Bundle integrity valid. Signature: none")
+	}
+	return 0
+}
 
 type recordingResult struct {
 	Bundle         string `json:"bundle"`
@@ -198,9 +232,9 @@ func earlyFail(code int, msg string, warnings []approvalWarning) int {
 
 // archiveCorpus opens a corpus given as one file: a multi-run archive (one recording per run, named by run)
 // or a single-run bundle (one recording named by its file name). An unreadable file is one invalid recording.
-func archiveCorpus(path, agentCmd string, timeout time.Duration) ([]string, func(string) replayOutcome) {
+func archiveCorpus(path, agentCmd string, timeout time.Duration, extra ...trace.ImportOption) ([]string, func(string) replayOutcome) {
 	base := filepath.Base(path)
-	a, err := openArchive(path)
+	a, err := openArchive(path, extra...)
 	if err != nil {
 		o := failedReplay(verdictInvalid, stageImport, err)
 		return []string{base}, func(string) replayOutcome { return o }
@@ -231,6 +265,16 @@ func runVerify() int {
 		return earlyFail(3, "--reason is required with --approve", nil)
 	}
 
+	var extraOpts []trace.ImportOption
+	if verifyKey != "" {
+		k, err := trace.LoadPublicKey(verifyKey)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error loading public key: %v\n", err)
+			return earlyFail(3, fmt.Sprintf("loading public key: %v", err), nil)
+		}
+		extraOpts = append(extraOpts, trace.WithVerifyKey(k))
+	}
+
 	corpusInfo, statErr := os.Stat(verifyCorpus)
 	fileCorpus := statErr == nil && !corpusInfo.IsDir()
 	approvalsPath := verifyApprovals
@@ -246,14 +290,14 @@ func runVerify() int {
 	var names []string
 	var replay func(name string) replayOutcome
 	if fileCorpus {
-		names, replay = archiveCorpus(verifyCorpus, verifyAgent, verifyTimeout)
+		names, replay = archiveCorpus(verifyCorpus, verifyAgent, verifyTimeout, extraOpts...)
 	} else {
 		if names, err = listCorpus(verifyCorpus); err != nil {
 			fmt.Fprintf(os.Stderr, "Error reading corpus: %v\n", err)
 			return earlyFail(3, fmt.Sprintf("reading corpus: %v", err), nil)
 		}
 		replay = func(name string) replayOutcome {
-			return replayBundle(context.Background(), filepath.Join(verifyCorpus, name), verifyAgent, verifyTimeout)
+			return replayBundle(context.Background(), filepath.Join(verifyCorpus, name), verifyAgent, verifyTimeout, extraOpts...)
 		}
 	}
 	var unknown []string
@@ -312,14 +356,16 @@ func runVerify() int {
 }
 
 var verifyCmd = &cobra.Command{
-	Use:   "verify --corpus <dir|file> --agent <cmd>",
-	Short: "Replay a corpus of recordings against the current agent",
-	Long: `Replay every *.zip bundle directly inside --corpus against the agent and report a verdict per recording.
+	Use:   "verify [run.zip] | verify --corpus <dir|file> --agent <cmd>",
+	Short: "Verify bundle integrity/signature or replay a corpus of recordings",
+	Long: `Verify either a single bundle's cryptographic integrity and detached Ed25519 signature ("zyg verify <run.zip> [--verify-key <pub>]"),
+or replay every *.zip bundle directly inside --corpus against the agent and report a verdict per recording.
 --corpus may also be a single file: a multi-run archive made by "zyg merge" (each run is one recording, named by its run name,
 replayed straight from the archive) or a single-run bundle. A file corpus that is unreadable or corrupt is one invalid recording.
 The verdicts are match, approved, diverged (class, step and message), invalid (unreadable, corrupt or undecryptable bundle) or error (harness failure or timeout).
 
 Encrypted bundles are opened with --identity-file / ZYG_IDENTITY_FILE or ZYG_PASSPHRASE_FILE / ZYG_PASSPHRASE; one key applies to the whole corpus.
+Detached Ed25519 bundle signatures can be verified with --verify-key <public-key-file>.
 
 Approvals mark an intentional divergence as expected. They live in <corpus>/.zygote/approvals.yaml, or for a file corpus in
 <directory of the file>/.zygote/approvals.yaml (override with --approvals). For a merged archive the recording is the run name:
@@ -354,8 +400,11 @@ Exit codes, with precedence for mixed results (highest wins):
   2  invalid bundle (or an empty corpus)
   1  unapproved divergence
   0  every recording matched or was approved`,
-	Args: cobra.NoArgs,
-	Run: func(_ *cobra.Command, _ []string) {
+	Args: cobra.MaximumNArgs(1),
+	Run: func(_ *cobra.Command, args []string) {
+		if len(args) == 1 {
+			os.Exit(runVerifyBundle(args[0]))
+		}
 		os.Exit(runVerify())
 	},
 }
@@ -369,5 +418,6 @@ func init() {
 	verifyCmd.Flags().StringArrayVar(&verifyApprove, "approve", nil, "Approve the current divergence of a recording (repeatable)")
 	verifyCmd.Flags().StringVar(&verifyReason, "reason", "", "Reason recorded with --approve")
 	verifyCmd.Flags().StringVar(&verifyMarkdown, "markdown", "", "Also write a PR-comment-ready Markdown report to this file")
+	verifyCmd.Flags().StringVar(&verifyKey, "verify-key", "", "Public key file to verify bundle signature")
 	rootCmd.AddCommand(verifyCmd)
 }
