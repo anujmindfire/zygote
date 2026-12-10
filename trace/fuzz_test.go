@@ -19,7 +19,7 @@ func FuzzImportZip(f *testing.F) {
 	store := vfs.NewMemStore()
 	rec := Record(store)
 	rec.Step("init")
-	if err := writeZip(&valid, store, rec.Recording(), nil); err == nil {
+	if err := writeZip(&valid, store, rec.Recording(), nil, nil, false); err == nil {
 		f.Add(valid.Bytes())
 	}
 
@@ -28,7 +28,7 @@ func FuzzImportZip(f *testing.F) {
 		if err != nil {
 			return
 		}
-		_, _ = importZip(zr, vfs.NewMemStore())
+		_, _ = importZip(zr, vfs.NewMemStore(), nil)
 	})
 }
 

@@ -12,12 +12,16 @@ import (
 	"net/http/httptest"
 	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/mindfire/zygote/journal"
 	"github.com/mindfire/zygote/source"
+	"github.com/mindfire/zygote/source/localdir"
+	"github.com/mindfire/zygote/trace"
 	"github.com/mindfire/zygote/vfs"
 )
 
@@ -473,5 +477,128 @@ func TestIntegration(t *testing.T) {
 	}
 	if !bytes.Equal(got, binary) {
 		t.Fatalf("mismatch: %v", got)
+	}
+}
+
+// TestRecordAgainstAgentOSReplaysAgainstLocaldir verifies the M2 exit criterion (SRS §10):
+// a recording made against agentOS replays identically against a plain local directory.
+func TestRecordAgainstAgentOSReplaysAgainstLocaldir(t *testing.T) {
+	ctx := context.Background()
+	vm, agentOSAdapter := newFakeVM(t)
+
+	// 1. Seed initial workspace inside the agentOS VM.
+	vm.files["/home/agentos/README.md"] = []byte("# project\n")
+	vm.files["/home/agentos/src/app.go"] = []byte("package main\n")
+
+	// 2. Record a run using the agentOS adapter.
+	recStore := vfs.NewMemStore()
+	rec := trace.Record(recStore)
+	if err := agentOSAdapter.Load(ctx, rec.World()); err != nil {
+		t.Fatalf("agentos initial Load: %v", err)
+	}
+	rec.Step("init")
+
+	// Simulate an agent receiving a model effect and modifying the workspace in agentOS.
+	patch := []byte("package main\n\nfunc main() {}\n")
+	if _, _, err := rec.RecordEffect("model", "generate-main", func() ([]byte, error) { return patch, nil }); err != nil {
+		t.Fatalf("RecordEffect: %v", err)
+	}
+	vm.files["/home/agentos/src/app.go"] = patch
+	vm.files["/home/agentos/output.txt"] = []byte("ok\n")
+
+	if err := agentOSAdapter.Load(ctx, rec.World()); err != nil {
+		t.Fatalf("agentos step Load: %v", err)
+	}
+	rec.Step("apply-patch")
+
+	f := agentOSAdapter.Fidelity()
+	recording := rec.Recording()
+	recording.Fidelity = &trace.Fidelity{
+		Tier:        string(f.Tier),
+		Limitations: f.Limitations,
+	}
+
+	bundlePath := filepath.Join(t.TempDir(), "agentos-run.zip")
+	if err := trace.ExportFile(bundlePath, recStore, recording); err != nil {
+		t.Fatalf("ExportFile: %v", err)
+	}
+
+	// 3. Import the bundle on a fresh store and replay against a plain localdir adapter.
+	replayStore := vfs.NewMemStore()
+	bundle, err := trace.ImportFile(bundlePath, replayStore)
+	if err != nil {
+		t.Fatalf("ImportFile: %v", err)
+	}
+	if bundle.Recording.Fidelity == nil || bundle.Recording.Fidelity.Tier != string(source.TierB) {
+		t.Fatalf("unexpected bundle fidelity: %+v", bundle.Recording.Fidelity)
+	}
+
+	rr, err := trace.Replay(replayStore, &bundle)
+	if err != nil {
+		t.Fatalf("Replay: %v", err)
+	}
+
+	localDir := localdir.New(t.TempDir())
+	if err := localDir.Apply(ctx, rr.World()); err != nil {
+		t.Fatalf("localdir Apply init: %v", err)
+	}
+
+	// Replay the recorded model effect without network and apply it to the local directory.
+	gotPatch, err := rr.ReplayEffect("model", "generate-main")
+	if err != nil {
+		t.Fatalf("ReplayEffect: %v", err)
+	}
+	if !bytes.Equal(gotPatch, patch) {
+		t.Fatalf("replayed effect = %q, want %q", gotPatch, patch)
+	}
+
+	localNext := vfs.NewWorld(replayStore)
+	if err := localDir.Load(ctx, localNext); err != nil {
+		t.Fatalf("localdir Load before edit: %v", err)
+	}
+	if err := localNext.WriteFile("src/app.go", gotPatch, 0o644); err != nil {
+		t.Fatalf("WriteFile src/app.go: %v", err)
+	}
+	if err := localNext.WriteFile("output.txt", []byte("ok\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile output.txt: %v", err)
+	}
+	if err := localDir.Apply(ctx, localNext); err != nil {
+		t.Fatalf("localdir Apply edit: %v", err)
+	}
+
+	// Reload from the physical local directory and verify the world hash matches agentOS.
+	if err := localDir.Load(ctx, rr.World()); err != nil {
+		t.Fatalf("localdir Load after edit: %v", err)
+	}
+
+	chk, err := rr.Step("apply-patch")
+	if err != nil {
+		t.Fatalf("Step(apply-patch): %v", err)
+	}
+	if !chk.Match {
+		t.Fatalf("expected match, got expected=%x actual=%x", chk.Expected.Root, chk.Actual.Root)
+	}
+	if err := rr.CheckComplete(); err != nil {
+		t.Fatalf("CheckComplete: %v", err)
+	}
+
+	// 4. Verify that a localdir divergence during replay is caught with file-level diff.
+	rrDiv, err := trace.Replay(replayStore, &bundle)
+	if err != nil {
+		t.Fatalf("Replay (diverge): %v", err)
+	}
+	if _, err := rrDiv.ReplayEffect("model", "generate-main"); err != nil {
+		t.Fatalf("ReplayEffect (diverge): %v", err)
+	}
+	if err := rrDiv.World().WriteFile("src/app.go", []byte("diverged\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile diverged: %v", err)
+	}
+	_, err = rrDiv.Step("apply-patch")
+	var div *journal.DivergenceError
+	if !errors.As(err, &div) || div.Class != journal.ClassWorldMismatch || div.Step != 1 {
+		t.Fatalf("want world-mismatch at step 1, got %v", err)
+	}
+	if len(div.Diff) == 0 {
+		t.Fatalf("expected file diff on world-mismatch, got empty diff")
 	}
 }

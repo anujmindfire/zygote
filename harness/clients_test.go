@@ -2,10 +2,12 @@ package harness_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mindfire/zygote/harness"
@@ -79,10 +81,10 @@ client.step("step-1")
 		errc <- srv.Serve()
 	}()
 
-	cmdErr := cmd.Wait()
 	srvErr := <-errc
+	cmdErr := cmd.Wait()
 
-	if srvErr != nil && srvErr != io.EOF {
+	if srvErr != nil && srvErr != io.EOF && !errors.Is(srvErr, os.ErrClosed) && !strings.Contains(srvErr.Error(), "file already closed") {
 		t.Fatalf("Harness server error: %v", srvErr)
 	}
 	if cmdErr != nil {

@@ -23,7 +23,13 @@ func (h *ReplayHandler) Handshake(_ int) (int, error) {
 
 // Effect fetches the recorded effect, ignoring the requested value.
 func (h *ReplayHandler) Effect(op, key string, _ []byte) ([]byte, error) {
-	return h.r.ReplayEffect(op, key)
+	return h.EffectWithActor("", op, key, nil)
+}
+
+// EffectWithActor fetches the recorded effect for a specific actor.
+func (h *ReplayHandler) EffectWithActor(actor, op, key string, _ []byte) ([]byte, error) {
+	val, _, err := h.r.ReplayEffectChunksWithActor(actor, op, key)
+	return val, err
 }
 
 // EffectChunks fetches the recorded effect and its chunk sizes, ignoring the requested value and chunks.
@@ -31,9 +37,24 @@ func (h *ReplayHandler) EffectChunks(op, key string, _ []byte, _ []int) ([]byte,
 	return h.r.ReplayEffectChunks(op, key)
 }
 
+// EffectChunksWithActor fetches the recorded effect and its chunk sizes for a specific actor.
+func (h *ReplayHandler) EffectChunksWithActor(actor, op, key string, _ []byte, _ []int) ([]byte, []int, error) {
+	return h.r.ReplayEffectChunksWithActor(actor, op, key)
+}
+
 // Step verifies the agent's world against the recording.
 func (h *ReplayHandler) Step(name string) (*StepResult, error) {
-	chk, err := h.r.Step(name)
+	return h.StepWithParent("", name, nil)
+}
+
+// StepWithActor verifies the agent's world against the recording for a specific actor.
+func (h *ReplayHandler) StepWithActor(actor, name string) (*StepResult, error) {
+	return h.StepWithParent(actor, name, nil)
+}
+
+// StepWithParent verifies both top-level and nested step world hashes, actor, and parent ID.
+func (h *ReplayHandler) StepWithParent(actor, name string, parentID *int) (*StepResult, error) {
+	chk, err := h.r.StepWithParent(name, actor, parentID)
 	if err != nil {
 		return nil, err
 	}

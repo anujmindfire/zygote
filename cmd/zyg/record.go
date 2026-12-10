@@ -18,10 +18,12 @@ import (
 )
 
 var (
-	recordAgent string
-	recordDir   string
-	recordOut   string
-
+	recordAgent    string
+	recordDir      string
+	recordOut      string
+	recordSign     bool
+	recordKey      string
+	recordCompress bool
 	recordAutoStep bool
 	recordEnc      encryptFlags
 )
@@ -129,6 +131,23 @@ func runRecord() int {
 		return 3
 	}
 
+	if recordSign || recordKey != "" {
+		if recordKey == "" {
+			fmt.Fprintln(os.Stderr, "Error: --key <private-key-file> is required when --sign is specified")
+			return 3
+		}
+		pk, err := trace.LoadPrivateKey(recordKey)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error loading private key: %v\n", err)
+			return 3
+		}
+		exportOpts = append(exportOpts, trace.WithSigningKey(pk))
+	}
+
+	if recordCompress {
+		exportOpts = append(exportOpts, trace.WithCompression(true))
+	}
+
 	if err := trace.ExportFile(recordOut, cleanBundle.Store, cleanBundle.Recording, exportOpts...); err != nil {
 		fmt.Fprintf(os.Stderr, "Error exporting bundle: %v\n", err)
 		return 3
@@ -151,6 +170,9 @@ func init() {
 	recordCmd.Flags().StringVar(&recordDir, "dir", ".", "Directory to record")
 	recordEnc.register(recordCmd)
 	recordCmd.Flags().StringVarP(&recordOut, "out", "o", "run.zip", "Output bundle file")
+	recordCmd.Flags().BoolVar(&recordSign, "sign", false, "Cryptographically sign bundle with an Ed25519 private key")
+	recordCmd.Flags().StringVar(&recordKey, "key", "", "Path to Ed25519 private key file")
+	recordCmd.Flags().BoolVar(&recordCompress, "compress", false, "Enable Zstandard (zstd) compression for bundle objects (FR-4.10)")
 	recordCmd.Flags().BoolVar(&recordAutoStep, "auto-step", false, "Derive steps automatically from tool effects")
 	rootCmd.AddCommand(recordCmd)
 }

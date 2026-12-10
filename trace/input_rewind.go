@@ -18,7 +18,7 @@ func (r *RunRecorder) Input(name string, loader func(w *vfs.World) error) error 
 			return err
 		}
 	}
-	r.addStep(name, map[string]string{"kind": "input"})
+	r.addStep(name, "", map[string]string{"kind": "input"})
 	return nil
 }
 
@@ -49,9 +49,9 @@ func (r *RunRecorder) Rewind(step int) error {
 // Input restores a recorded input step during replay without ever invoking loader (FR-3.2, FR-3.3).
 // Before restoring, all objects referenced by the input snapshot are verified present in the store (FR-3.4).
 func (r *RunReplayer) Input(name string, _ func(w *vfs.World) error) (Check, error) {
-	if r.stepIdx >= len(r.bundle.Recording.Steps) {
+	if r.stepIdx >= len(r.allSteps) {
 		// Allow matching step 0 when an agent calls Input("init", ...) as its very first action.
-		if r.stepIdx == 1 && len(r.bundle.Recording.Steps) > 0 && r.bundle.Recording.Steps[0].Name == name {
+		if r.stepIdx == 1 && len(r.allSteps) > 0 && r.allSteps[0].Name == name {
 			return r.restoreInputStep(0)
 		}
 		return Check{}, &journal.DivergenceError{
@@ -63,11 +63,11 @@ func (r *RunReplayer) Input(name string, _ func(w *vfs.World) error) (Check, err
 
 	// If step 0 itself was recorded as the named input and replay hasn't consumed any effects yet,
 	// verify and restore step 0 without advancing past step 1.
-	if r.stepIdx == 1 && r.effects == 0 && r.bundle.Recording.Steps[0].Name == name && r.bundle.Recording.Steps[0].Metadata["kind"] == "input" {
+	if r.stepIdx == 1 && r.effects == 0 && r.allSteps[0].Name == name && r.allSteps[0].Metadata["kind"] == "input" {
 		return r.restoreInputStep(0)
 	}
 
-	expectedStep := r.bundle.Recording.Steps[r.stepIdx]
+	expectedStep := r.allSteps[r.stepIdx]
 	if expectedStep.Name != name {
 		return Check{}, &journal.DivergenceError{
 			Class:   journal.ClassStepMismatch,
@@ -86,7 +86,7 @@ func (r *RunReplayer) Input(name string, _ func(w *vfs.World) error) (Check, err
 }
 
 func (r *RunReplayer) restoreInputStep(idx int) (Check, error) {
-	s := r.bundle.Recording.Steps[idx]
+	s := r.allSteps[idx]
 	hBytes, err := hex.DecodeString(s.Root)
 	if err != nil || len(hBytes) != len(vfs.Hash{}) {
 		return Check{}, &journal.DivergenceError{
