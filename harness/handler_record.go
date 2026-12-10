@@ -23,13 +23,24 @@ func (h *RecordHandler) Handshake(_ int) (int, error) {
 
 // Effect records the effect and returns the value back to the agent.
 func (h *RecordHandler) Effect(op, key string, value []byte) ([]byte, error) {
-	val, _, err := h.EffectChunks(op, key, value, nil)
+	val, _, err := h.EffectChunksWithActor("", op, key, value, nil)
+	return val, err
+}
+
+// EffectWithActor records the effect for a specific actor and returns the value.
+func (h *RecordHandler) EffectWithActor(actor, op, key string, value []byte) ([]byte, error) {
+	val, _, err := h.EffectChunksWithActor(actor, op, key, value, nil)
 	return val, err
 }
 
 // EffectChunks records a streamed effect with its chunk sizes and returns the value back to the agent.
 func (h *RecordHandler) EffectChunks(op, key string, value []byte, chunks []int) ([]byte, []int, error) {
-	val, _, err := h.r.RecordEffectChunks(op, key, func() ([]byte, []int, error) {
+	return h.EffectChunksWithActor("", op, key, value, chunks)
+}
+
+// EffectChunksWithActor records a streamed effect for a specific actor with its chunk sizes.
+func (h *RecordHandler) EffectChunksWithActor(actor, op, key string, value []byte, chunks []int) ([]byte, []int, error) {
+	val, _, err := h.r.RecordEffectChunksWithActor(actor, op, key, func() ([]byte, []int, error) {
 		return value, chunks, nil
 	})
 	if err != nil {
@@ -40,7 +51,12 @@ func (h *RecordHandler) EffectChunks(op, key string, value []byte, chunks []int)
 
 // Step captures the world state boundary.
 func (h *RecordHandler) Step(name string) (*StepResult, error) {
-	h.r.Step(name)
+	return h.StepWithActor("", name)
+}
+
+// StepWithActor captures the world state boundary for a specific actor.
+func (h *RecordHandler) StepWithActor(actor, name string) (*StepResult, error) {
+	h.r.StepWithActor(name, actor)
 
 	// Record doesn't match against anything, just returns success.
 	// We return the actual hash of the step we just took.

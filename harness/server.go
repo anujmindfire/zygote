@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 )
 
 // Handler interface defines how the server responds to JSON-RPC methods.
@@ -15,16 +16,30 @@ type Handler interface {
 	Step(name string) (*StepResult, error)
 }
 
+// ActorHandler extends Handler to support multi-actor effects and steps (FR-8.6, OD-4).
+type ActorHandler interface {
+	Handler
+	EffectWithActor(actor, op, key string, value []byte) ([]byte, error)
+	StepWithActor(actor, name string) (*StepResult, error)
+}
+
 // ChunkedHandler is an optional Handler extension that carries streamed chunk sizes with an effect.
 type ChunkedHandler interface {
 	Handler
 	EffectChunks(op, key string, value []byte, chunks []int) ([]byte, []int, error)
 }
 
+// ActorChunkedHandler extends Handler to support both multi-actor attribution and streamed chunk sizes.
+type ActorChunkedHandler interface {
+	Handler
+	EffectChunksWithActor(actor, op, key string, value []byte, chunks []int) ([]byte, []int, error)
+}
+
 // Server is a JSON-RPC 2.0 server over line-delimited stdio.
 type Server struct {
 	in      io.Reader
 	out     io.Writer
+	outMu   sync.Mutex
 	handler Handler
 }
 
@@ -90,20 +105,39 @@ func (s *Server) handleRequest(req *Request) error {
 		var p EffectParams
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			res.Error = &Error{Code: ErrInvalidParams, Message: "Invalid effect params"}
-		} else if ch, ok := s.handler.(ChunkedHandler); ok {
-			val, chunks, err := ch.EffectChunks(p.Op, p.Key, p.Value, p.Chunks)
-			if err != nil {
-				return err // Fail closed immediately, propagate Go error
-			}
-			res.Result = EffectResult{Value: val, Chunks: chunks}
-		} else if len(p.Chunks) > 0 {
-			res.Error = &Error{Code: ErrInvalidParams, Message: "Handler does not support chunks"}
 		} else {
-			val, err := s.handler.Effect(p.Op, p.Key, p.Value)
-			if err != nil {
-				return err // Fail closed immediately, propagate Go error
+			actor := p.GetActor()
+			ach, hasACH := s.handler.(ActorChunkedHandler)
+			ah, hasAH := s.handler.(ActorHandler)
+			ch, hasCH := s.handler.(ChunkedHandler)
+			switch {
+			case hasACH:
+				val, chunks, err := ach.EffectChunksWithActor(actor, p.Op, p.Key, p.Value, p.Chunks)
+				if err != nil {
+					return err // Fail closed immediately, propagate Go error
+				}
+				res.Result = EffectResult{Value: val, Chunks: chunks}
+			case hasAH && actor != "" && len(p.Chunks) == 0:
+				val, err := ah.EffectWithActor(actor, p.Op, p.Key, p.Value)
+				if err != nil {
+					return err // Fail closed immediately, propagate Go error
+				}
+				res.Result = EffectResult{Value: val}
+			case hasCH:
+				val, chunks, err := ch.EffectChunks(p.Op, p.Key, p.Value, p.Chunks)
+				if err != nil {
+					return err // Fail closed immediately, propagate Go error
+				}
+				res.Result = EffectResult{Value: val, Chunks: chunks}
+			case len(p.Chunks) > 0:
+				res.Error = &Error{Code: ErrInvalidParams, Message: "Handler does not support chunks"}
+			default:
+				val, err := s.handler.Effect(p.Op, p.Key, p.Value)
+				if err != nil {
+					return err // Fail closed immediately, propagate Go error
+				}
+				res.Result = EffectResult{Value: val}
 			}
-			res.Result = EffectResult{Value: val}
 		}
 
 	case "step":
@@ -111,7 +145,14 @@ func (s *Server) handleRequest(req *Request) error {
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			res.Error = &Error{Code: ErrInvalidParams, Message: "Invalid step params"}
 		} else {
-			result, err := s.handler.Step(p.Name)
+			actor := p.GetActor()
+			var result *StepResult
+			var err error
+			if ah, ok := s.handler.(ActorHandler); ok && actor != "" {
+				result, err = ah.StepWithActor(actor, p.Name)
+			} else {
+				result, err = s.handler.Step(p.Name)
+			}
 			if err != nil {
 				return err // Fail closed immediately, propagate Go error
 			}
@@ -134,6 +175,9 @@ func (s *Server) handleRequest(req *Request) error {
 		return err
 	}
 	out = append(out, '\n')
+
+	s.outMu.Lock()
+	defer s.outMu.Unlock()
 	_, err = s.out.Write(out)
 
 	return err
