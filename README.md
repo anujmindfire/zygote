@@ -240,10 +240,11 @@ buried.
   a clock read through an uninstrumented path — is not captured. zygote
   *detects* it as divergence with no corresponding code change, which is itself
   a useful bug report.
-- **Concurrency is not solved.** The effect log is one ordered sequence, so a
-  run whose effects are issued concurrently replays faithfully only if that
-  ordering is itself deterministic. Multi-agent runs need per-actor journals and
-  a recorded interleaving. Design target, not a shipped feature.
+- **Concurrency & Multi-Actor Runs.** Multi-agent runs and parallel tools are
+  supported via per-actor journal streams and recorded interleaving schedules
+  (FR-8.6, OD-4). Concurrent actors submit effects tagged with actor identifiers;
+  the deterministic replay scheduler coordinates effect substitution according to
+  the recorded interleaving sequence.
 - **Adapters have honest fidelity tiers.** Tier A captures every file at any
   point (`localdir`). Tier B captures state at step boundaries only. Tier C
   captures only what the runtime chooses to expose.
@@ -276,7 +277,7 @@ On a 4 vCPU reference node, `go test -race ./...` green.
 | `source/localdir` | Adapter for agents that edit a working directory | ✅ implemented |
 | `harness` | Stdio JSON-RPC so agents in **any language** can be recorded | M1 |
 | `redact` | Secret scanning, path exclusion, digest-only retention | M1 |
-| `cmd/zyg` | CLI: `record`, `replay`, `steps`, `diff`, `fork`, `verify` | M1 |
+| `cmd/zyg` | CLI: `record`, `replay`, `steps`, `diff`, `fork`, `verify`, `gc` | M1 |
 | `source/*` | Adapters for agentOS, E2B, Daytona, OCI | M2 |
 | `mcp` | MCP server | M2 |
 | `ci` | `zyg verify` corpus runner + GitHub Action | M3 |

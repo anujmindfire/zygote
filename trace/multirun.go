@@ -207,19 +207,19 @@ func OpenArchive(filename string, opts ...ImportOption) (*Archive, error) {
 	if err != nil {
 		return nil, err
 	}
-	return loadArchive(zr)
+	return loadArchive(zr, cfg.pubKey)
 }
 
-func loadArchive(zr *zip.Reader) (*Archive, error) {
+func loadArchive(zr *zip.Reader, pubKey []byte) (*Archive, error) {
 	if f := findEntry(zr, runsIndexName); f != nil {
 		return loadMulti(zr, f)
 	}
-	return loadSingle(zr)
+	return loadSingle(zr, pubKey)
 }
 
-func loadSingle(zr *zip.Reader) (*Archive, error) {
+func loadSingle(zr *zip.Reader, pubKey []byte) (*Archive, error) {
 	store := vfs.NewMemStore()
-	b, err := importZip(zr, store)
+	b, err := importZip(zr, store, pubKey)
 	if err != nil {
 		return nil, err
 	}

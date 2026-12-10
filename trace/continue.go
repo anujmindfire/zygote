@@ -32,11 +32,12 @@ type ContinuationRunner struct {
 // against bundle and then transitions to live recording. untilStep must be a valid
 // step index in bundle.Recording.Steps; otherwise ContinueFromStep fails closed.
 func ContinueFromStep(store vfs.Store, bundle *Bundle, untilStep int, sourceBundle string) (*ContinuationRunner, error) {
-	if len(bundle.Recording.Steps) == 0 {
+	allSteps := bundle.Recording.AllSteps()
+	if len(allSteps) == 0 {
 		return nil, fmt.Errorf("bundle has no steps")
 	}
-	if untilStep < 0 || untilStep >= len(bundle.Recording.Steps) {
-		return nil, fmt.Errorf("continuation step %d out of range [0, %d]", untilStep, len(bundle.Recording.Steps)-1)
+	if untilStep < 0 || untilStep >= len(allSteps) {
+		return nil, fmt.Errorf("continuation step %d out of range [0, %d]", untilStep, len(allSteps)-1)
 	}
 
 	replayer, err := Replay(store, bundle)
@@ -196,20 +197,27 @@ func (c *ContinuationRunner) enterLive() error {
 			return fmt.Errorf("resolving replayed effect %d: %w", e.Seq, err)
 		}
 		prefixEffects[i] = journal.Entry{
-			Seq:    i,
-			Op:     e.Op,
-			Key:    e.Key,
-			Value:  append([]byte(nil), val...),
-			Chunks: append([]int(nil), e.Chunks...),
+			Seq:      i,
+			Actor:    e.Actor,
+			ActorSeq: e.ActorSeq,
+			Op:       e.Op,
+			Key:      e.Key,
+			Value:    append([]byte(nil), val...),
+			Chunks:   append([]int(nil), e.Chunks...),
 		}
 	}
 
 	// Copy steps 0..untilStep from the original recording.
+	allSteps := c.bundle.Recording.AllSteps()
 	prefixSteps := make([]Step, c.untilStep+1)
 	for i := 0; i <= c.untilStep; i++ {
-		s := c.bundle.Recording.Steps[i]
+		s := allSteps[i]
 		if len(s.Metadata) > 0 {
 			s.Metadata = maps.Clone(s.Metadata)
+		}
+		if s.ParentID != nil {
+			p := *s.ParentID
+			s.ParentID = &p
 		}
 		prefixSteps[i] = s
 	}

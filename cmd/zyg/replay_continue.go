@@ -23,7 +23,7 @@ type continueOutput struct {
 	Steps             int    `json:"steps"`
 }
 
-func runReplayContinueLive(bundlePath string) int {
+func runReplayContinueLive(bundlePath string, extraOpts ...trace.ImportOption) int {
 	fail := func(code int, msg string) int {
 		if replayJSON {
 			fmt.Printf(`{"status":"error","message":%q}`+"\n", msg)
@@ -49,7 +49,7 @@ func runReplayContinueLive(bundlePath string) int {
 	}
 
 	store := vfs.NewMemStore()
-	bundle, err := loadBundle(bundlePath, store)
+	bundle, err := loadBundle(bundlePath, store, extraOpts...)
 	if err != nil {
 		return fail(2, fmt.Sprintf("importing bundle: %v", err))
 	}
@@ -93,8 +93,8 @@ func runReplayContinueLive(bundlePath string) int {
 			return printReplayOutcome(replayOutcome{
 				Verdict:    verdictDiverged,
 				Divergence: divErr,
-				StepName:   recordedStepName(bundle.Recording.Steps, divErr.Step),
-			}, nil)
+				StepName:   recordedStepName(bundle.Recording.AllSteps(), divErr.Step),
+			}, nil, "")
 		}
 		return fail(3, fmt.Sprintf("harness protocol error: %v", srvErr))
 	}
@@ -109,8 +109,8 @@ func runReplayContinueLive(bundlePath string) int {
 			return printReplayOutcome(replayOutcome{
 				Verdict:    verdictDiverged,
 				Divergence: divErr,
-				StepName:   recordedStepName(bundle.Recording.Steps, divErr.Step),
-			}, nil)
+				StepName:   recordedStepName(bundle.Recording.AllSteps(), divErr.Step),
+			}, nil, "")
 		}
 		return fail(3, err.Error())
 	}

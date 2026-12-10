@@ -19,6 +19,7 @@ import (
 var (
 	replayAgent        string
 	replayJSON         bool
+	replayVerifyKey    string
 	replaySubstitute   string
 	replayUntil        int
 	replayContinueLive bool
@@ -46,24 +47,7 @@ type matchOutput struct {
 	Substitution *substitutionOutput `json:"substitution,omitempty"`
 }
 
-func parseSubstitution(spec string) (*trace.Substitution, string, error) {
-	parts := strings.SplitN(spec, "=", 2)
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return nil, "", errors.New("invalid --substitute format: expected <seq>=<file>")
-	}
-	seq, err := strconv.Atoi(parts[0])
-	if err != nil || seq < 0 {
-		return nil, "", fmt.Errorf("invalid effect sequence number: %s", parts[0])
-	}
-	file := parts[1]
-	val, err := os.ReadFile(file) //nolint:gosec
-	if err != nil {
-		return nil, "", fmt.Errorf("reading substitution file: %w", err)
-	}
-	return &trace.Substitution{Seq: seq, Value: val}, file, nil
-}
-
-func printReplayOutcome(o replayOutcome, substOut *substitutionOutput) int {
+func printReplayOutcome(o replayOutcome, substOut *substitutionOutput, substFile string) int {
 	switch o.Verdict {
 	case verdictMatch:
 		if replayJSON {
@@ -77,6 +61,9 @@ func printReplayOutcome(o replayOutcome, substOut *substitutionOutput) int {
 				fmt.Println(string(b))
 			}
 		} else {
+			if substOut != nil {
+				fmt.Printf("Substituted effect %d with %d bytes from %s\n", substOut.Seq, substOut.Bytes, substFile)
+			}
 			fmt.Println("Replay matched all steps perfectly.")
 		}
 		return 0
@@ -93,6 +80,9 @@ func printReplayOutcome(o replayOutcome, substOut *substitutionOutput) int {
 			})
 			fmt.Println(string(b))
 		} else {
+			if substOut != nil {
+				fmt.Printf("Substituted effect %d with %d bytes from %s\n", substOut.Seq, substOut.Bytes, substFile)
+			}
 			fmt.Fprintf(os.Stderr, "[!] DIVERGENCE DETECTED [%s] at step %d: %s\n", d.Class, d.Step, d.Message)
 		}
 		return 1
@@ -133,6 +123,21 @@ var replayCmd = &cobra.Command{
 			fmt.Fprintln(os.Stderr, "Error: --agent is required")
 			os.Exit(3)
 		}
+
+		var extraOpts []trace.ImportOption
+		if replayVerifyKey != "" {
+			k, err := trace.LoadPublicKey(replayVerifyKey)
+			if err != nil {
+				if replayJSON {
+					fmt.Printf(`{"status":"error","message":%q}`+"\n", err.Error())
+				} else {
+					fmt.Fprintf(os.Stderr, "Error loading public key: %v\n", err)
+				}
+				os.Exit(2)
+			}
+			extraOpts = append(extraOpts, trace.WithVerifyKey(k))
+		}
+
 		if replayContinueLive {
 			if replaySubstitute != "" {
 				msg := "--substitute cannot be combined with --continue-live"
@@ -143,7 +148,7 @@ var replayCmd = &cobra.Command{
 				}
 				os.Exit(2)
 			}
-			os.Exit(runReplayContinueLive(args[0]))
+			os.Exit(runReplayContinueLive(args[0], extraOpts...))
 		}
 		if replayUntil >= 0 || replayOut != "" {
 			msg := "--until and --out require --continue-live"
@@ -157,11 +162,11 @@ var replayCmd = &cobra.Command{
 
 		var subst *trace.Substitution
 		var substOut *substitutionOutput
+		var substFile string
 		if replaySubstitute != "" {
-			var substFile string
-			var err error
-			subst, substFile, err = parseSubstitution(replaySubstitute)
-			if err != nil {
+			parts := strings.SplitN(replaySubstitute, "=", 2)
+			if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+				err := errors.New("invalid --substitute format: expected <seq>=<file>")
 				if replayJSON {
 					fmt.Printf(`{"status":"error","message":%q}`+"\n", err.Error())
 				} else {
@@ -169,20 +174,49 @@ var replayCmd = &cobra.Command{
 				}
 				os.Exit(2)
 			}
-			substOut = &substitutionOutput{Seq: subst.Seq, Bytes: len(subst.Value)}
-			if !replayJSON {
-				fmt.Printf("Substituted effect %d with %d bytes from %s\n", subst.Seq, len(subst.Value), substFile)
+
+			seq, err := strconv.Atoi(parts[0])
+			if err != nil || seq < 0 {
+				err := fmt.Errorf("invalid effect sequence number: %s", parts[0])
+				if replayJSON {
+					fmt.Printf(`{"status":"error","message":%q}`+"\n", err.Error())
+				} else {
+					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				}
+				os.Exit(2)
+			}
+
+			substFile = parts[1]
+			val, err := os.ReadFile(substFile) //nolint:gosec
+			if err != nil {
+				if replayJSON {
+					fmt.Printf(`{"status":"error","message":%q}`+"\n", fmt.Sprintf("error reading substitution file: %v", err))
+				} else {
+					fmt.Fprintf(os.Stderr, "Error reading substitution file: %v\n", err)
+				}
+				os.Exit(2)
+			}
+
+			subst = &trace.Substitution{
+				Seq:   seq,
+				Value: val,
+			}
+			substOut = &substitutionOutput{
+				Seq:   subst.Seq,
+				Bytes: len(subst.Value),
 			}
 		}
 
-		os.Exit(printReplayOutcome(replayBundleWithSubstitution(context.Background(), args[0], replayAgent, 0, subst), substOut))
+		outcome := replayBundleWithSubstitution(context.Background(), args[0], replayAgent, 0, subst, extraOpts...)
+		os.Exit(printReplayOutcome(outcome, substOut, substFile))
 	},
 }
 
 func init() {
 	replayCmd.Flags().StringVar(&replayAgent, "agent", "", "Agent command to run")
 	replayCmd.Flags().BoolVar(&replayJSON, "json", false, "Output machine-readable JSON")
-	replayCmd.Flags().StringVar(&replaySubstitute, "substitute", "", "Substitute an effect value in memory: <seq>=<file>")
+	replayCmd.Flags().StringVar(&replayVerifyKey, "verify-key", "", "Public key file to verify bundle signature")
+	replayCmd.Flags().StringVar(&replaySubstitute, "substitute", "", "Substitute an effect value: <seq>=<file>")
 	replayCmd.Flags().IntVar(&replayUntil, "until", -1, "Replay up to step K before continuing live (requires --continue-live)")
 	replayCmd.Flags().BoolVar(&replayContinueLive, "continue-live", false, "After verifying step K, switch to live recording and write a new bundle")
 	replayCmd.Flags().StringVarP(&replayOut, "out", "o", "", "Output bundle path for --continue-live")

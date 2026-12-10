@@ -124,19 +124,21 @@ func importOptions() ([]trace.ImportOption, error) {
 	return opts, nil
 }
 
-func loadBundle(path string, store vfs.Store) (trace.Bundle, error) {
+func loadBundle(path string, store vfs.Store, extra ...trace.ImportOption) (trace.Bundle, error) {
 	opts, err := importOptions()
 	if err != nil {
 		return trace.Bundle{}, err
 	}
+	opts = append(opts, extra...)
 	return trace.ImportFile(path, store, opts...)
 }
 
-func openArchive(path string) (*trace.Archive, error) {
+func openArchive(path string, extra ...trace.ImportOption) (*trace.Archive, error) {
 	opts, err := importOptions()
 	if err != nil {
 		return nil, err
 	}
+	opts = append(opts, extra...)
 	return trace.OpenArchive(path, opts...)
 }
 
