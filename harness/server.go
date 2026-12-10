@@ -24,6 +24,18 @@ type ActorHandler interface {
 	StepWithParent(actor, name string, parentID *int) (*StepResult, error)
 }
 
+// ChunkedHandler is an optional Handler extension that carries streamed chunk sizes with an effect.
+type ChunkedHandler interface {
+	Handler
+	EffectChunks(op, key string, value []byte, chunks []int) ([]byte, []int, error)
+}
+
+// ActorChunkedHandler extends Handler to support both multi-actor attribution and streamed chunk sizes.
+type ActorChunkedHandler interface {
+	Handler
+	EffectChunksWithActor(actor, op, key string, value []byte, chunks []int) ([]byte, []int, error)
+}
+
 // Server is a JSON-RPC 2.0 server over line-delimited stdio.
 type Server struct {
 	in      io.Reader
@@ -96,17 +108,37 @@ func (s *Server) handleRequest(req *Request) error {
 			res.Error = &Error{Code: ErrInvalidParams, Message: "Invalid effect params"}
 		} else {
 			actor := p.GetActor()
-			var val []byte
-			var err error
-			if ah, ok := s.handler.(ActorHandler); ok && actor != "" {
-				val, err = ah.EffectWithActor(actor, p.Op, p.Key, p.Value)
-			} else {
-				val, err = s.handler.Effect(p.Op, p.Key, p.Value)
+			ach, hasACH := s.handler.(ActorChunkedHandler)
+			ah, hasAH := s.handler.(ActorHandler)
+			ch, hasCH := s.handler.(ChunkedHandler)
+			switch {
+			case hasACH:
+				val, chunks, err := ach.EffectChunksWithActor(actor, p.Op, p.Key, p.Value, p.Chunks)
+				if err != nil {
+					return err // Fail closed immediately, propagate Go error
+				}
+				res.Result = EffectResult{Value: val, Chunks: chunks}
+			case hasAH && actor != "" && len(p.Chunks) == 0:
+				val, err := ah.EffectWithActor(actor, p.Op, p.Key, p.Value)
+				if err != nil {
+					return err // Fail closed immediately, propagate Go error
+				}
+				res.Result = EffectResult{Value: val}
+			case hasCH:
+				val, chunks, err := ch.EffectChunks(p.Op, p.Key, p.Value, p.Chunks)
+				if err != nil {
+					return err // Fail closed immediately, propagate Go error
+				}
+				res.Result = EffectResult{Value: val, Chunks: chunks}
+			case len(p.Chunks) > 0:
+				res.Error = &Error{Code: ErrInvalidParams, Message: "Handler does not support chunks"}
+			default:
+				val, err := s.handler.Effect(p.Op, p.Key, p.Value)
+				if err != nil {
+					return err // Fail closed immediately, propagate Go error
+				}
+				res.Result = EffectResult{Value: val}
 			}
-			if err != nil {
-				return err // Fail closed immediately, propagate Go error
-			}
-			res.Result = EffectResult{Value: val}
 		}
 
 	case "step":

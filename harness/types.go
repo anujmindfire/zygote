@@ -50,6 +50,7 @@ type EffectParams struct {
 	Op       string `json:"op"`
 	Key      string `json:"key"`
 	Value    []byte `json:"value,omitempty"` // populated on record
+	Chunks   []int  `json:"chunks,omitempty"`
 	Actor    string `json:"actor,omitempty"`
 	ThreadID string `json:"thread_id,omitempty"` // alias for actor
 }
@@ -64,7 +65,8 @@ func (p *EffectParams) GetActor() string {
 
 // EffectResult payload.
 type EffectResult struct {
-	Value []byte `json:"value"`
+	Value  []byte `json:"value"`
+	Chunks []int  `json:"chunks,omitempty"`
 }
 
 // StepParams payload.

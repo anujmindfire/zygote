@@ -55,9 +55,26 @@ func (r *Recorder) Record(op, key string, fn func() ([]byte, error)) ([]byte, er
 // RecordWithActor invokes the function and logs the result under a specific actor/thread identifier.
 // Fulfills FR-8.6 and OD-4 for multi-actor interleaved effect tracking.
 func (r *Recorder) RecordWithActor(actor, op, key string, fn func() ([]byte, error)) ([]byte, error) {
-	val, err := fn()
+	val, _, err := r.RecordChunksWithActor(actor, op, key, func() ([]byte, []int, error) {
+		v, err := fn()
+		return v, nil, err
+	})
+	return val, err
+}
+
+// RecordChunks records an effect whose value was streamed, keeping the chunk sizes as metadata (FR-2.8).
+func (r *Recorder) RecordChunks(op, key string, fn func() ([]byte, []int, error)) ([]byte, []int, error) {
+	return r.RecordChunksWithActor("", op, key, fn)
+}
+
+// RecordChunksWithActor records a streamed effect under a specific actor/thread identifier (FR-2.8, FR-8.6, OD-4).
+func (r *Recorder) RecordChunksWithActor(actor, op, key string, fn func() ([]byte, []int, error)) ([]byte, []int, error) {
+	val, chunks, err := fn()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	if err := ValidateChunks(chunks, len(val)); err != nil {
+		return nil, nil, fmt.Errorf("invalid chunks for %s %q: %w", op, key, err)
 	}
 
 	r.mu.Lock()
@@ -74,11 +91,19 @@ func (r *Recorder) RecordWithActor(actor, op, key string, fn func() ([]byte, err
 		Op:       op,
 		Key:      key,
 		Value:    val,
+		Chunks:   cloneChunks(chunks),
 	}
 	r.entries = append(r.entries, entry)
 	r.seq++
 
-	return val, nil
+	return val, chunks, nil
+}
+
+func cloneChunks(chunks []int) []int {
+	if len(chunks) == 0 {
+		return nil
+	}
+	return append([]int(nil), chunks...)
 }
 
 // Entries returns a copy of the recorded effect log.
@@ -88,6 +113,9 @@ func (r *Recorder) Entries() []Entry {
 
 	out := make([]Entry, len(r.entries))
 	copy(out, r.entries)
+	for i := range out {
+		out[i].Chunks = cloneChunks(out[i].Chunks)
+	}
 	return out
 }
 
@@ -100,6 +128,7 @@ func (r *Recorder) ActorEntries(actor string) []Entry {
 	var out []Entry
 	for _, e := range r.entries {
 		if normalizeActor(e.Actor) == norm {
+			e.Chunks = cloneChunks(e.Chunks)
 			out = append(out, e)
 		}
 	}
@@ -135,6 +164,19 @@ func (r *Recorder) Actors() []string {
 	return out
 }
 
+// Resolver loads the value an entry references by value_ref.
+type Resolver func(Entry) ([]byte, error)
+
+// ReplayOption configures a Replayer.
+type ReplayOption func(*Replayer)
+
+// WithResolver supplies the resolver used for entries that reference their value by hash.
+func WithResolver(fn Resolver) ReplayOption {
+	return func(r *Replayer) {
+		r.resolve = fn
+	}
+}
+
 // Replayer strictly substitutes recorded effects for live execution.
 // Supports deterministic replay scheduling across concurrent actors (FR-8.6, OD-4).
 type Replayer struct {
@@ -150,10 +192,11 @@ type Replayer struct {
 	wakeCh        chan struct{}
 	closed        bool
 	divergenceErr error
+	resolve       Resolver
 }
 
 // NewReplayer initializes a replayer with a pre-recorded log.
-func NewReplayer(entries []Entry) *Replayer {
+func NewReplayer(entries []Entry, opts ...ReplayOption) *Replayer {
 	r := &Replayer{
 		entries:      entries,
 		actorStreams: make(map[string][]Entry),
@@ -170,6 +213,9 @@ func NewReplayer(entries []Entry) *Replayer {
 		r.schedule[i] = norm
 	}
 
+	for _, opt := range opts {
+		opt(r)
+	}
 	return r
 }
 
@@ -211,29 +257,41 @@ func (r *Replayer) broadcast() {
 // Fulfills FR-2.2: The underlying effect function is never invoked.
 // Fulfills FR-2.3 and FR-2.4: Mismatches and exhaustion return DivergenceError.
 func (r *Replayer) Replay(op, key string) ([]byte, error) {
-	return r.ReplayWithActor("", op, key)
+	val, _, err := r.ReplayChunksWithActor("", op, key)
+	return val, err
 }
 
 // ReplayWithActor returns the recorded value for the requested operation for a specific actor.
 // In SchedulerStrict mode, coordinates with the deterministic interleaving schedule (FR-8.6, OD-4).
 func (r *Replayer) ReplayWithActor(actor, op, key string) ([]byte, error) {
+	val, _, err := r.ReplayChunksWithActor(actor, op, key)
+	return val, err
+}
+
+// ReplayChunks replays an effect and also returns the recorded chunk sizes, nil when it was not streamed.
+func (r *Replayer) ReplayChunks(op, key string) ([]byte, []int, error) {
+	return r.ReplayChunksWithActor("", op, key)
+}
+
+// ReplayChunksWithActor replays an effect for a specific actor and returns the recorded chunk sizes.
+func (r *Replayer) ReplayChunksWithActor(actor, op, key string) ([]byte, []int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	norm := normalizeActor(actor)
 
 	if r.closed {
-		return nil, errors.New("replayer is closed")
+		return nil, nil, errors.New("replayer is closed")
 	}
 	if r.divergenceErr != nil {
-		return nil, r.divergenceErr
+		return nil, nil, r.divergenceErr
 	}
 
 	stream := r.actorStreams[norm]
 	pos := r.actorPos[norm]
 
 	if pos >= len(stream) {
-		return nil, &DivergenceError{
+		return nil, nil, &DivergenceError{
 			Class:   ClassExhausted,
 			Message: "run wants more effects than recorded",
 			Step:    r.step,
@@ -245,10 +303,10 @@ func (r *Replayer) ReplayWithActor(actor, op, key string) ([]byte, error) {
 		start := time.Now()
 		for r.globalPos < len(r.schedule) && r.schedule[r.globalPos] != norm {
 			if r.closed {
-				return nil, errors.New("replayer is closed")
+				return nil, nil, errors.New("replayer is closed")
 			}
 			if r.divergenceErr != nil {
-				return nil, r.divergenceErr
+				return nil, nil, r.divergenceErr
 			}
 
 			wakeCh := r.wakeCh
@@ -267,7 +325,7 @@ func (r *Replayer) ReplayWithActor(actor, op, key string) ([]byte, error) {
 					}
 					r.divergenceErr = err
 					r.broadcast()
-					return nil, err
+					return nil, nil, err
 				}
 
 				select {
@@ -283,7 +341,7 @@ func (r *Replayer) ReplayWithActor(actor, op, key string) ([]byte, error) {
 						}
 						r.divergenceErr = err
 						r.broadcast()
-						return nil, err
+						return nil, nil, err
 					}
 				}
 			} else {
@@ -293,14 +351,14 @@ func (r *Replayer) ReplayWithActor(actor, op, key string) ([]byte, error) {
 		}
 
 		if r.closed {
-			return nil, errors.New("replayer is closed")
+			return nil, nil, errors.New("replayer is closed")
 		}
 		if r.divergenceErr != nil {
-			return nil, r.divergenceErr
+			return nil, nil, r.divergenceErr
 		}
 
 		if r.globalPos >= len(r.schedule) {
-			return nil, &DivergenceError{
+			return nil, nil, &DivergenceError{
 				Class:   ClassExhausted,
 				Message: "run wants more effects than recorded",
 				Step:    r.step,
@@ -318,7 +376,12 @@ func (r *Replayer) ReplayWithActor(actor, op, key string) ([]byte, error) {
 		}
 		r.divergenceErr = err
 		r.broadcast()
-		return nil, err
+		return nil, nil, err
+	}
+
+	val, err := r.value(entry)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	r.actorPos[norm]++
@@ -327,7 +390,31 @@ func (r *Replayer) ReplayWithActor(actor, op, key string) ([]byte, error) {
 		r.broadcast()
 	}
 
-	return entry.Value, nil
+	return val, cloneChunks(entry.Chunks), nil
+}
+
+func (r *Replayer) value(entry Entry) ([]byte, error) {
+	if entry.ValueRef == "" {
+		if entry.Value == nil {
+			return []byte{}, nil
+		}
+		return entry.Value, nil
+	}
+	if len(entry.Value) > 0 {
+		return nil, r.missing("effect carries both value and value_ref")
+	}
+	if r.resolve == nil {
+		return nil, r.missing("effect references value " + entry.ValueRef + " but no resolver is configured")
+	}
+	val, err := r.resolve(entry)
+	if err != nil {
+		return nil, r.missing(err.Error())
+	}
+	return val, nil
+}
+
+func (r *Replayer) missing(msg string) error {
+	return &DivergenceError{Class: ClassMissingObject, Message: msg, Step: r.step}
 }
 
 // Schedule returns the recorded interleaving sequence of actors.
@@ -365,5 +452,8 @@ func (r *Replayer) ActorEntries(actor string) []Entry {
 	stream := r.actorStreams[norm]
 	out := make([]Entry, len(stream))
 	copy(out, stream)
+	for i := range out {
+		out[i].Chunks = cloneChunks(out[i].Chunks)
+	}
 	return out
 }
