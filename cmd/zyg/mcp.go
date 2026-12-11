@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -12,24 +11,30 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var mcpRoot string
-
-var mcpCmd = &cobra.Command{
-	Use:   "mcp",
-	Short: "Serve the agent-facing zygote tools over MCP on stdio",
-	Run: func(_ *cobra.Command, _ []string) {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-
-		if err := zmcp.Serve(ctx, &mcpsdk.StdioTransport{}, zmcp.Options{Root: mcpRoot}); err != nil {
-			fmt.Fprintf(os.Stderr, "MCP server error: %v\n", err)
-			stop()
-			os.Exit(1)
-		}
-	},
+type mcpOptions struct {
+	root string
 }
 
-func init() {
-	mcpCmd.Flags().StringVar(&mcpRoot, "root", ".", "Directory that all tool paths must stay inside")
-	rootCmd.AddCommand(mcpCmd)
+func runMCP(ctx context.Context, app *cliApp, opts mcpOptions) int {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := zmcp.Serve(ctx, &mcpsdk.StdioTransport{}, zmcp.Options{Root: opts.root}); err != nil {
+		app.errorf("MCP server error: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func newMCPCmd(app *cliApp) *cobra.Command {
+	var opts mcpOptions
+	cmd := &cobra.Command{
+		Use:   "mcp",
+		Short: "Serve the agent-facing zygote tools over MCP on stdio",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return exitCodeErr(runMCP(cmd.Context(), app, opts))
+		},
+	}
+	cmd.Flags().StringVar(&opts.root, "root", ".", "Directory that all tool paths must stay inside")
+	return cmd
 }

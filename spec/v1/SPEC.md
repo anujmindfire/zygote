@@ -275,6 +275,7 @@ Interception boundary for non-deterministic external calls (LLM completions, ran
   }
   ```
 - **Semantics:**
+  - **Actor Alias:** `thread_id` is an accepted alias for `actor`. If both `actor` and `thread_id` are non-empty, `actor` takes precedence.
   - **On Record:** Agent invokes external effect, sends value to harness. Harness appends to per-actor journal stream and global interleaving schedule, returning the value.
   - **On Replay:** Agent calls harness with `op`, `key`, and optional `actor`. In `SchedulerStrict` (default), harness coordinates requests via the recorded interleaving schedule, waiting for the designated actor's turn. If matching, harness returns recorded `value` (the external function is **never invoked**). If mismatched or exhausted, harness aborts and triggers divergence.
 
@@ -285,6 +286,7 @@ Marks a logical checkpoint boundary and compares or captures world state.
   {
     "name": "plan_phase",
     "actor": "worker-1",
+    "thread_id": "optional-alias-for-actor",
     "parent_id": 0
   }
   ```
@@ -297,6 +299,7 @@ Marks a logical checkpoint boundary and compares or captures world state.
   }
   ```
 - **Semantics:**
+  - **Actor Alias:** `thread_id` is an accepted alias for `actor`. If both `actor` and `thread_id` are non-empty, `actor` takes precedence.
   - **On Record:** Harness snapshots the current Virtual File System root hash, captures step boundary, and records optional actor attribution and hierarchical parent step ID (FR-3.10).
   - **On Replay:** Harness compares the replayed root hash, actor, and parent ID against the recorded step boundary. If unequal, triggers `world-mismatch` or `step-mismatch`.
 

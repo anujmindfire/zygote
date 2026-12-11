@@ -1,10 +1,14 @@
-.PHONY: all build test lint clean check bench
+.PHONY: all build fmt test test-unit test-e2e lint vuln hooks clean check bench
 
 all: check build
 
 build:
 	@echo "==> Building zyg CLI..."
-	@go build -o bin/zyg cmd/zyg/main.go
+	@go build -o bin/zyg ./cmd/zyg
+
+fmt:
+	@echo "==> Formatting Go files..."
+	@gofmt -w .
 
 test:
 	@echo "==> Running tests..."
@@ -15,13 +19,29 @@ test:
 	@(cd source/daytona && go test -v -race .)
 	@(cd source/oci && go test -v -race .)
 
+test-unit:
+	@echo "==> Running fast unit tests..."
+	@go test -race -cover ./cmd/zyg ./harness/... ./journal/... ./mcp/... ./pkg/... ./source/... ./trace/... ./vfs/...
+
+test-e2e:
+	@echo "==> Running CLI, client & conformance integration tests..."
+	@go test -v -race ./cmd/zyg/test/... ./clients/test/... ./spec/conformance/...
+
 lint:
 	@echo "==> Running golangci-lint..."
-	@golangci-lint run 2>/dev/null || golangci-lint run --no-config -E govet,errcheck,staticcheck,ineffassign,gosec,gocritic,revive,bodyclose,noctx
+	@golangci-lint run 2>/dev/null || golangci-lint run --no-config --exclude-use-default=false -E govet,errcheck,staticcheck,ineffassign,gosec,gocritic,revive,bodyclose,noctx,dupl,unparam
+
+vuln:
+	@echo "==> Running govulncheck..."
+	@govulncheck ./...
+
+hooks:
+	@echo "==> Installing git hooks via lefthook..."
+	@lefthook install
 
 bench:
 	@echo "==> Running bundle import benchmark (NFR-1.7)..."
-	@go test -run '^$$' -bench BenchmarkImportBundle100k -benchtime=3x ./trace
+	@go test -run '^$$' -bench BenchmarkImportBundle100k -benchtime=3x ./trace/test
 
 clean:
 	@echo "==> Cleaning..."

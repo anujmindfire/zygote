@@ -152,7 +152,7 @@ func (s *session) runEffect(_ context.Context, _ *mcpsdk.CallToolRequest, in Run
 		s.poisoned = true
 		return nil, RunEffectOutput{}, fmt.Errorf("recording effect: %w", err)
 	}
-	out := RunEffectOutput{Seq: len(s.rec.Recorder().Entries()) - 1}
+	out := RunEffectOutput{Seq: s.rec.Recorder().Len() - 1}
 	if auto != nil {
 		out.AutoStep = &RunStepOutput{N: auto.N, Name: auto.Name, WorldHash: auto.Root, Effects: auto.Effects}
 	}

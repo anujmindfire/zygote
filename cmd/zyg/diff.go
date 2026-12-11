@@ -2,83 +2,82 @@ package main
 
 import (
 	"encoding/hex"
-	"fmt"
-	"os"
 	"strconv"
 
 	"github.com/mindfire/zygote/vfs"
 	"github.com/spf13/cobra"
 )
 
-var diffCmd = &cobra.Command{
-	Use:   "diff [run.zip] [stepA] [stepB]",
-	Short: "Show what changed between two steps",
-	Args:  cobra.ExactArgs(3),
-	Run: func(_ *cobra.Command, args []string) {
-		bundlePath := args[0]
+func runDiff(app *cliApp, bundlePath, stepAStr, stepBStr string) int {
+	stepA, err := strconv.Atoi(stepAStr)
+	if err != nil {
+		app.errorf("Invalid step A: %v\n", err)
+		return 3
+	}
 
-		stepA, err := strconv.Atoi(args[1])
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Invalid step A: %v\n", err)
-			os.Exit(3)
+	stepB, err := strconv.Atoi(stepBStr)
+	if err != nil {
+		app.errorf("Invalid step B: %v\n", err)
+		return 3
+	}
+
+	store := vfs.NewMemStore()
+	bundle, err := app.loadBundle(bundlePath, store)
+	if err != nil {
+		app.errorf("Error loading bundle: %v\n", err)
+		return 2
+	}
+
+	if stepA < 0 || stepA >= len(bundle.Recording.Steps) || stepB < 0 || stepB >= len(bundle.Recording.Steps) {
+		app.errorf("Step out of range (max %d)\n", len(bundle.Recording.Steps)-1)
+		return 3
+	}
+
+	sa := bundle.Recording.Steps[stepA]
+	sb := bundle.Recording.Steps[stepB]
+
+	hA, _ := hex.DecodeString(sa.Root)
+	hB, _ := hex.DecodeString(sb.Root)
+
+	var rootA, rootB vfs.Hash
+	copy(rootA[:], hA)
+	copy(rootB[:], hB)
+
+	changes, err := vfs.Diff(store, vfs.Snapshot{Root: rootA}, vfs.Snapshot{Root: rootB})
+	if err != nil {
+		app.errorf("Error computing diff: %v\n", err)
+		return 3
+	}
+
+	app.printf("Comparing step %d (%s) -> step %d (%s):\n", stepA, sa.Name, stepB, sb.Name)
+
+	if len(changes) == 0 {
+		app.println("No files changed.")
+		return 0
+	}
+
+	for _, c := range changes {
+		var k string
+		switch c.Kind {
+		case vfs.Added:
+			k = "[ADDED]   "
+		case vfs.Deleted:
+			k = "[DELETED] "
+		case vfs.Modified:
+			k = "[MODIFIED]"
 		}
-
-		stepB, err := strconv.Atoi(args[2])
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Invalid step B: %v\n", err)
-			os.Exit(3)
-		}
-
-		store := vfs.NewMemStore()
-		bundle, err := loadBundle(bundlePath, store)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error loading bundle: %v\n", err)
-			os.Exit(2)
-		}
-
-		if stepA < 0 || stepA >= len(bundle.Recording.Steps) || stepB < 0 || stepB >= len(bundle.Recording.Steps) {
-			fmt.Fprintf(os.Stderr, "Step out of range (max %d)\n", len(bundle.Recording.Steps)-1)
-			os.Exit(3)
-		}
-
-		sa := bundle.Recording.Steps[stepA]
-		sb := bundle.Recording.Steps[stepB]
-
-		hA, _ := hex.DecodeString(sa.Root)
-		hB, _ := hex.DecodeString(sb.Root)
-
-		var rootA, rootB vfs.Hash
-		copy(rootA[:], hA)
-		copy(rootB[:], hB)
-
-		changes, err := vfs.Diff(store, vfs.Snapshot{Root: rootA}, vfs.Snapshot{Root: rootB})
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error computing diff: %v\n", err)
-			os.Exit(3)
-		}
-
-		fmt.Printf("Comparing step %d (%s) -> step %d (%s):\n", stepA, sa.Name, stepB, sb.Name)
-
-		if len(changes) == 0 {
-			fmt.Println("No files changed.")
-			return
-		}
-
-		for _, c := range changes {
-			var k string
-			switch c.Kind {
-			case vfs.Added:
-				k = "[ADDED]   "
-			case vfs.Deleted:
-				k = "[DELETED] "
-			case vfs.Modified:
-				k = "[MODIFIED]"
-			}
-			fmt.Printf("%s %s\n", k, c.Path)
-		}
-	},
+		app.printf("%s %s\n", k, c.Path)
+	}
+	return 0
 }
 
-func init() {
-	rootCmd.AddCommand(diffCmd)
+func newDiffCmd(app *cliApp) *cobra.Command {
+	return &cobra.Command{
+		Use:   "diff [run.zip] [stepA] [stepB]",
+		Short: "Show what changed between two steps",
+		Args:  cobra.ExactArgs(3),
+		RunE: func(_ *cobra.Command, args []string) error {
+			return exitCodeErr(runDiff(app, args[0], args[1], args[2]))
+		},
+	}
 }

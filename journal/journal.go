@@ -130,6 +130,13 @@ func cloneChunks(chunks []int) []int {
 	return append([]int(nil), chunks...)
 }
 
+// Len returns the number of recorded effects in O(1) time without copying the log.
+func (r *Recorder) Len() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.entries)
+}
+
 // Entries returns a copy of the recorded effect log.
 func (r *Recorder) Entries() []Entry {
 	r.mu.Lock()
@@ -505,6 +512,13 @@ func (r *Replayer) value(entry Entry) ([]byte, error) {
 
 func (r *Replayer) missing(msg string) error {
 	return &DivergenceError{Class: ClassMissingObject, Message: msg, Step: r.step}
+}
+
+// Len returns the total number of recorded effects in the replayer's log in O(1) time.
+func (r *Replayer) Len() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.entries)
 }
 
 // Schedule returns the recorded interleaving sequence of actors.

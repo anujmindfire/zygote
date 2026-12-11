@@ -107,7 +107,7 @@ type BundleExpectation struct {
 
 func TestConformance_Bundles(t *testing.T) {
 	manifestPath := filepath.Join("bundles", "manifest.json")
-	data, err := os.ReadFile(manifestPath)
+	data, err := os.ReadFile(manifestPath) //nolint:gosec // test reads checked-in conformance manifest fixture
 	if err != nil {
 		t.Fatalf("failed to read bundle manifest: %v", err)
 	}
@@ -305,7 +305,11 @@ func TestConformance_StandaloneBundleReader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to open zip: %v", err)
 	}
-	defer zr.Close()
+	defer func() {
+		if err := zr.Close(); err != nil {
+			t.Errorf("failed to close zip: %v", err)
+		}
+	}()
 
 	foundTrace := false
 	objectCount := 0

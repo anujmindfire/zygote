@@ -13,3 +13,5 @@ linters:
     - revive
     - bodyclose
     - noctx
+    - dupl
+    - unparam

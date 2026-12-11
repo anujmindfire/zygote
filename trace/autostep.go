@@ -72,7 +72,7 @@ func (r *RunRecorder) RecordEffectChunksWithActor(actor, op, key string, fn func
 	if !r.auto || !isAutoTrigger(op) {
 		return val, nil, nil
 	}
-	seq := len(r.journal.Entries()) - 1
+	seq := r.journal.Len() - 1
 	return val, r.addStep(autoStepName(op), actor, autoToolMetadata(op, seq)), nil
 }
 
@@ -88,7 +88,7 @@ func (r *RunRecorder) Finish() *Step {
 		lastEffects, lastRoot = last.Effects, last.Root
 	}
 	snap := r.world.Snapshot()
-	if !needsFinal(hasLast, lastEffects, lastRoot, len(r.journal.Entries()), hex.EncodeToString(snap.Root[:])) {
+	if !needsFinal(hasLast, lastEffects, lastRoot, r.journal.Len(), hex.EncodeToString(snap.Root[:])) {
 		return nil
 	}
 	return r.addStep(autoFinalName, "", autoFinalMetadata())

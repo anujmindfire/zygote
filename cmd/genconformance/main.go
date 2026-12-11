@@ -1,3 +1,4 @@
+// Command genconformance generates golden conformance test fixtures under spec/conformance.
 package main
 
 import (
@@ -14,6 +15,7 @@ import (
 	"lukechampine.com/blake3"
 )
 
+// TreeFixture describes a golden tree encoding test vector.
 type TreeFixture struct {
 	Name        string      `json:"name"`
 	Description string      `json:"description"`
@@ -22,6 +24,7 @@ type TreeFixture struct {
 	HashHex     string      `json:"hash_hex"`
 }
 
+// TreeEntry describes a single file or directory entry inside a TreeFixture.
 type TreeEntry struct {
 	Name string `json:"name"`
 	Kind string `json:"kind"` // "file" or "dir"
@@ -234,21 +237,33 @@ func generateBundleFixtures() error {
 	return os.WriteFile(manifestPath, out, 0o600)
 }
 
-func createZipWithTamperedObject(srcZip, dstZip string) error {
+func createZipWithTamperedObject(srcZip, dstZip string) (retErr error) {
 	r, err := zip.OpenReader(srcZip)
 	if err != nil {
 		return err
 	}
-	defer r.Close()
+	defer func() {
+		if cerr := r.Close(); cerr != nil && retErr == nil {
+			retErr = cerr
+		}
+	}()
 
-	dst, err := os.Create(dstZip)
+	dst, err := os.Create(dstZip) //nolint:gosec // fixture generator writes to known local spec/conformance path
 	if err != nil {
 		return err
 	}
-	defer dst.Close()
+	defer func() {
+		if cerr := dst.Close(); cerr != nil && retErr == nil {
+			retErr = cerr
+		}
+	}()
 
 	zw := zip.NewWriter(dst)
-	defer zw.Close()
+	defer func() {
+		if cerr := zw.Close(); cerr != nil && retErr == nil {
+			retErr = cerr
+		}
+	}()
 
 	for _, f := range r.File {
 		rc, err := f.Open()
@@ -275,21 +290,33 @@ func createZipWithTamperedObject(srcZip, dstZip string) error {
 	return nil
 }
 
-func createZipMissingObject(srcZip, dstZip string) error {
+func createZipMissingObject(srcZip, dstZip string) (retErr error) {
 	r, err := zip.OpenReader(srcZip)
 	if err != nil {
 		return err
 	}
-	defer r.Close()
+	defer func() {
+		if cerr := r.Close(); cerr != nil && retErr == nil {
+			retErr = cerr
+		}
+	}()
 
-	dst, err := os.Create(dstZip)
+	dst, err := os.Create(dstZip) //nolint:gosec // fixture generator writes to known local spec/conformance path
 	if err != nil {
 		return err
 	}
-	defer dst.Close()
+	defer func() {
+		if cerr := dst.Close(); cerr != nil && retErr == nil {
+			retErr = cerr
+		}
+	}()
 
 	zw := zip.NewWriter(dst)
-	defer zw.Close()
+	defer func() {
+		if cerr := zw.Close(); cerr != nil && retErr == nil {
+			retErr = cerr
+		}
+	}()
 
 	for _, f := range r.File {
 		if len(f.Name) > 8 && f.Name[:8] == "objects/" {
@@ -316,15 +343,23 @@ func createZipMissingObject(srcZip, dstZip string) error {
 	return nil
 }
 
-func createZipTraversalAttack(dstZip string) error {
-	dst, err := os.Create(dstZip)
+func createZipTraversalAttack(dstZip string) (retErr error) {
+	dst, err := os.Create(dstZip) //nolint:gosec // fixture generator writes to known local spec/conformance path
 	if err != nil {
 		return err
 	}
-	defer dst.Close()
+	defer func() {
+		if cerr := dst.Close(); cerr != nil && retErr == nil {
+			retErr = cerr
+		}
+	}()
 
 	zw := zip.NewWriter(dst)
-	defer zw.Close()
+	defer func() {
+		if cerr := zw.Close(); cerr != nil && retErr == nil {
+			retErr = cerr
+		}
+	}()
 
 	// 1. trace.json
 	rec := trace.Recording{

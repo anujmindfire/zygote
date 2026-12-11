@@ -16,17 +16,17 @@ import (
 	"github.com/mindfire/zygote/trace"
 )
 
-var (
-	replayAgent        string
-	replayJSON         bool
-	replayVerifyKey    string
-	replaySubstitute   string
-	replayUntil        int
-	replayContinueLive bool
-	replayOut          string
-	replayPolicy       string
-	replayEnc          encryptFlags
-)
+type replayOptions struct {
+	agent        string
+	json         bool
+	verifyKey    string
+	substitute   string
+	until        int
+	continueLive bool
+	out          string
+	policy       string
+	enc          encryptFlags
+}
 
 type substitutionOutput struct {
 	Seq   int `json:"seq"`
@@ -47,29 +47,38 @@ type matchOutput struct {
 	Substitution *substitutionOutput `json:"substitution,omitempty"`
 }
 
-func printReplayOutcome(o replayOutcome, substOut *substitutionOutput, substFile string) int {
+func (app *cliApp) writeReplayError(asJSON bool, code int, textPrefix, msg string) int {
+	if asJSON {
+		app.printf(`{"status":"error","message":%q}`+"\n", msg)
+	} else {
+		app.errorf("%s: %s\n", textPrefix, msg)
+	}
+	return code
+}
+
+func (app *cliApp) printReplayOutcome(asJSON bool, o replayOutcome, substOut *substitutionOutput, substFile string) int {
 	switch o.Verdict {
 	case verdictMatch:
-		if replayJSON {
+		if asJSON {
 			if substOut == nil {
-				fmt.Println(`{"status": "match"}`)
+				app.println(`{"status": "match"}`)
 			} else {
 				b, _ := json.Marshal(matchOutput{
 					Status:       "match",
 					Substitution: substOut,
 				})
-				fmt.Println(string(b))
+				app.println(string(b))
 			}
 		} else {
 			if substOut != nil {
-				fmt.Printf("Substituted effect %d with %d bytes from %s\n", substOut.Seq, substOut.Bytes, substFile)
+				app.printf("Substituted effect %d with %d bytes from %s\n", substOut.Seq, substOut.Bytes, substFile)
 			}
-			fmt.Println("Replay matched all steps perfectly.")
+			app.println("Replay matched all steps perfectly.")
 		}
 		return 0
 	case verdictDiverged:
 		d := o.Divergence
-		if replayJSON {
+		if asJSON {
 			b, _ := json.Marshal(divergenceOutput{
 				Status:       "diverged",
 				Class:        string(d.Class),
@@ -78,12 +87,12 @@ func printReplayOutcome(o replayOutcome, substOut *substitutionOutput, substFile
 				Diff:         d.Diff,
 				Substitution: substOut,
 			})
-			fmt.Println(string(b))
+			app.println(string(b))
 		} else {
 			if substOut != nil {
-				fmt.Printf("Substituted effect %d with %d bytes from %s\n", substOut.Seq, substOut.Bytes, substFile)
+				app.printf("Substituted effect %d with %d bytes from %s\n", substOut.Seq, substOut.Bytes, substFile)
 			}
-			fmt.Fprintf(os.Stderr, "[!] DIVERGENCE DETECTED [%s] at step %d: %s\n", d.Class, d.Step, d.Message)
+			app.errorf("[!] DIVERGENCE DETECTED [%s] at step %d: %s\n", d.Class, d.Step, d.Message)
 		}
 		return 1
 	}
@@ -103,10 +112,10 @@ func printReplayOutcome(o replayOutcome, substOut *substitutionOutput, substFile
 	case stageAgent:
 		format, jsonOK = "Agent exited with error: %v\n", true
 	}
-	if replayJSON && jsonOK {
-		fmt.Printf(`{"status":"error","message":%q}`+"\n", o.Err.Error())
+	if asJSON && jsonOK {
+		app.printf(`{"status":"error","message":%q}`+"\n", o.Err.Error())
 	} else {
-		fmt.Fprintf(os.Stderr, format, o.Err)
+		app.errorf(format, o.Err)
 	}
 	if o.Verdict == verdictInvalid {
 		return 2
@@ -114,113 +123,92 @@ func printReplayOutcome(o replayOutcome, substOut *substitutionOutput, substFile
 	return 3
 }
 
-var replayCmd = &cobra.Command{
-	Use:   "replay [run.zip]",
-	Short: "Replay an agent run from a bundle",
-	Args:  cobra.ExactArgs(1),
-	Run: func(_ *cobra.Command, args []string) {
-		if replayAgent == "" {
-			fmt.Fprintln(os.Stderr, "Error: --agent is required")
-			os.Exit(3)
-		}
+func parseSubstitutionFlag(raw string) (*trace.Substitution, *substitutionOutput, string, error) {
+	parts := strings.SplitN(raw, "=", 2)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return nil, nil, "", errors.New("invalid --substitute format: expected <seq>=<file>")
+	}
 
-		var extraOpts []trace.ImportOption
-		if replayVerifyKey != "" {
-			k, err := trace.LoadPublicKey(replayVerifyKey)
-			if err != nil {
-				if replayJSON {
-					fmt.Printf(`{"status":"error","message":%q}`+"\n", err.Error())
-				} else {
-					fmt.Fprintf(os.Stderr, "Error loading public key: %v\n", err)
-				}
-				os.Exit(2)
-			}
-			extraOpts = append(extraOpts, trace.WithVerifyKey(k))
-		}
+	seq, err := strconv.Atoi(parts[0])
+	if err != nil || seq < 0 {
+		return nil, nil, "", fmt.Errorf("invalid effect sequence number: %s", parts[0])
+	}
 
-		if replayContinueLive {
-			if replaySubstitute != "" {
-				msg := "--substitute cannot be combined with --continue-live"
-				if replayJSON {
-					fmt.Printf(`{"status":"error","message":%q}`+"\n", msg)
-				} else {
-					fmt.Fprintf(os.Stderr, "Error: %s\n", msg)
-				}
-				os.Exit(2)
-			}
-			os.Exit(runReplayContinueLive(args[0], extraOpts...))
-		}
-		if replayUntil >= 0 || replayOut != "" {
-			msg := "--until and --out require --continue-live"
-			if replayJSON {
-				fmt.Printf(`{"status":"error","message":%q}`+"\n", msg)
-			} else {
-				fmt.Fprintf(os.Stderr, "Error: %s\n", msg)
-			}
-			os.Exit(2)
-		}
+	substFile := parts[1]
+	val, err := os.ReadFile(substFile) //nolint:gosec // user-supplied substitution file path from --substitute flag
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("error reading substitution file: %w", err)
+	}
 
-		var subst *trace.Substitution
-		var substOut *substitutionOutput
-		var substFile string
-		if replaySubstitute != "" {
-			parts := strings.SplitN(replaySubstitute, "=", 2)
-			if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-				err := errors.New("invalid --substitute format: expected <seq>=<file>")
-				if replayJSON {
-					fmt.Printf(`{"status":"error","message":%q}`+"\n", err.Error())
-				} else {
-					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				}
-				os.Exit(2)
-			}
-
-			seq, err := strconv.Atoi(parts[0])
-			if err != nil || seq < 0 {
-				err := fmt.Errorf("invalid effect sequence number: %s", parts[0])
-				if replayJSON {
-					fmt.Printf(`{"status":"error","message":%q}`+"\n", err.Error())
-				} else {
-					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				}
-				os.Exit(2)
-			}
-
-			substFile = parts[1]
-			val, err := os.ReadFile(substFile) //nolint:gosec
-			if err != nil {
-				if replayJSON {
-					fmt.Printf(`{"status":"error","message":%q}`+"\n", fmt.Sprintf("error reading substitution file: %v", err))
-				} else {
-					fmt.Fprintf(os.Stderr, "Error reading substitution file: %v\n", err)
-				}
-				os.Exit(2)
-			}
-
-			subst = &trace.Substitution{
-				Seq:   seq,
-				Value: val,
-			}
-			substOut = &substitutionOutput{
-				Seq:   subst.Seq,
-				Bytes: len(subst.Value),
-			}
-		}
-
-		outcome := replayBundleWithSubstitution(context.Background(), args[0], replayAgent, 0, subst, extraOpts...)
-		os.Exit(printReplayOutcome(outcome, substOut, substFile))
-	},
+	subst := &trace.Substitution{
+		Seq:   seq,
+		Value: val,
+	}
+	substOut := &substitutionOutput{
+		Seq:   subst.Seq,
+		Bytes: len(subst.Value),
+	}
+	return subst, substOut, substFile, nil
 }
 
-func init() {
-	replayCmd.Flags().StringVar(&replayAgent, "agent", "", "Agent command to run")
-	replayCmd.Flags().BoolVar(&replayJSON, "json", false, "Output machine-readable JSON")
-	replayCmd.Flags().StringVar(&replayVerifyKey, "verify-key", "", "Public key file to verify bundle signature")
-	replayCmd.Flags().StringVar(&replaySubstitute, "substitute", "", "Substitute an effect value: <seq>=<file>")
-	replayCmd.Flags().IntVar(&replayUntil, "until", -1, "Replay up to step K before continuing live (requires --continue-live)")
-	replayCmd.Flags().BoolVar(&replayContinueLive, "continue-live", false, "After verifying step K, switch to live recording and write a new bundle")
-	replayCmd.Flags().StringVarP(&replayOut, "out", "o", "", "Output bundle path for --continue-live")
-	replayCmd.Flags().StringVar(&replayPolicy, "policy", ".zygote/redact.yaml", "Path to redaction policy for --continue-live")
-	replayEnc.register(replayCmd)
-	rootCmd.AddCommand(replayCmd)
+func runReplay(app *cliApp, opts replayOptions, bundlePath string) int {
+	if opts.agent == "" {
+		app.errorln("Error: --agent is required")
+		return 3
+	}
+
+	var extraOpts []trace.ImportOption
+	if opts.verifyKey != "" {
+		k, err := trace.LoadPublicKey(opts.verifyKey)
+		if err != nil {
+			return app.writeReplayError(opts.json, 2, "Error loading public key", err.Error())
+		}
+		extraOpts = append(extraOpts, trace.WithVerifyKey(k))
+	}
+
+	if opts.continueLive {
+		if opts.substitute != "" {
+			return app.writeReplayError(opts.json, 2, "Error", "--substitute cannot be combined with --continue-live")
+		}
+		return runReplayContinueLive(app, opts, bundlePath, extraOpts...)
+	}
+	if opts.until >= 0 || opts.out != "" {
+		return app.writeReplayError(opts.json, 2, "Error", "--until and --out require --continue-live")
+	}
+
+	var subst *trace.Substitution
+	var substOut *substitutionOutput
+	var substFile string
+	if opts.substitute != "" {
+		var err error
+		subst, substOut, substFile, err = parseSubstitutionFlag(opts.substitute)
+		if err != nil {
+			return app.writeReplayError(opts.json, 2, "Error", err.Error())
+		}
+	}
+
+	outcome := app.replayBundleWithSubstitution(context.Background(), bundlePath, opts.agent, 0, subst, extraOpts...)
+	return app.printReplayOutcome(opts.json, outcome, substOut, substFile)
+}
+
+func newReplayCmd(app *cliApp) *cobra.Command {
+	var opts replayOptions
+	cmd := &cobra.Command{
+		Use:   "replay [run.zip]",
+		Short: "Replay an agent run from a bundle",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			return exitCodeErr(runReplay(app, opts, args[0]))
+		},
+	}
+	cmd.Flags().StringVar(&opts.agent, "agent", "", "Agent command to run")
+	cmd.Flags().BoolVar(&opts.json, "json", false, "Output machine-readable JSON")
+	cmd.Flags().StringVar(&opts.verifyKey, "verify-key", "", "Public key file to verify bundle signature")
+	cmd.Flags().StringVar(&opts.substitute, "substitute", "", "Substitute an effect value: <seq>=<file>")
+	cmd.Flags().IntVar(&opts.until, "until", -1, "Replay up to step K before continuing live (requires --continue-live)")
+	cmd.Flags().BoolVar(&opts.continueLive, "continue-live", false, "After verifying step K, switch to live recording and write a new bundle")
+	cmd.Flags().StringVarP(&opts.out, "out", "o", "", "Output bundle path for --continue-live")
+	cmd.Flags().StringVar(&opts.policy, "policy", ".zygote/redact.yaml", "Path to redaction policy for --continue-live")
+	opts.enc.register(cmd)
+	return cmd
 }

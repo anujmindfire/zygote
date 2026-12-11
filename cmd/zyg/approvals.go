@@ -98,7 +98,7 @@ func (a approval) sameKey(b approval) bool {
 
 // loadApprovals reads the approvals file; a missing file is not an error and reports exists=false.
 func loadApprovals(path string) (entries []approval, exists bool, err error) {
-	data, err := os.ReadFile(path) //nolint:gosec
+	data, err := os.ReadFile(path) //nolint:gosec // user-supplied approvals YAML path from CLI flag or corpus directory
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}

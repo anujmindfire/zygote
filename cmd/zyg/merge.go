@@ -9,11 +9,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var (
-	mergeOut   string
-	mergeForce bool
-	mergeEnc   encryptFlags
-)
+type mergeOptions struct {
+	out   string
+	force bool
+	enc   encryptFlags
+}
 
 // exitCodeFor maps a merge or split failure to an exit code: 2 for an unreadable or corrupt input bundle, 3 otherwise.
 func exitCodeFor(err error) int {
@@ -38,43 +38,45 @@ func refuseInputOverwrite(out string, inputs []string) error {
 	return nil
 }
 
-func runMerge(inputs []string) int {
-	if mergeOut == "" {
-		fmt.Fprintln(os.Stderr, "Error: --out is required")
+func runMerge(app *cliApp, opts mergeOptions, inputs []string) int {
+	if opts.out == "" {
+		app.errorln("Error: --out is required")
 		return 3
 	}
-	exportOpts, err := mergeEnc.exportOptions()
+	exportOpts, err := opts.enc.exportOptions()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		app.errorf("Error: %v\n", err)
 		return 3
 	}
-	importOpts, err := importOptions()
+	importOpts, err := app.importOptions()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		app.errorf("Error: %v\n", err)
 		return 3
 	}
-	if err := refuseInputOverwrite(mergeOut, inputs); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+	if err := refuseInputOverwrite(opts.out, inputs); err != nil {
+		app.errorf("Error: %v\n", err)
 		return 3
 	}
-	if _, err := os.Lstat(mergeOut); err == nil && !mergeForce {
-		fmt.Fprintf(os.Stderr, "Error: %s already exists (use --force to overwrite)\n", mergeOut)
+	if _, err := os.Lstat(opts.out); err == nil && !opts.force {
+		app.errorf("Error: %s already exists (use --force to overwrite)\n", opts.out)
 		return 3
 	}
 
-	stats, err := trace.MergeFiles(mergeOut, inputs, importOpts, exportOpts)
+	stats, err := trace.MergeFiles(opts.out, inputs, importOpts, exportOpts)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		app.errorf("Error: %v\n", err)
 		return exitCodeFor(err)
 	}
-	fmt.Printf("merged %d runs into %s (%d objects, %d shared)\n", stats.Runs, mergeOut, stats.Objects, stats.Shared)
+	app.printf("merged %d runs into %s (%d objects, %d shared)\n", stats.Runs, opts.out, stats.Objects, stats.Shared)
 	return 0
 }
 
-var mergeCmd = &cobra.Command{
-	Use:   "merge -o <out.zip> <bundle-or-archive>...",
-	Short: "Merge bundles into one multi-run archive",
-	Long: `Combine single-run bundles and multi-run archives into one multi-run archive (at least 2 runs in total).
+func newMergeCmd(app *cliApp) *cobra.Command {
+	var opts mergeOptions
+	cmd := &cobra.Command{
+		Use:   "merge -o <out.zip> <bundle-or-archive>...",
+		Short: "Merge bundles into one multi-run archive",
+		Long: `Combine single-run bundles and multi-run archives into one multi-run archive (at least 2 runs in total).
 The result is a corpus in a single file: "zyg verify --corpus <out.zip>" replays every run in it.
 
 Layout of the archive (a zip):
@@ -96,15 +98,13 @@ Encrypted inputs are opened with --identity-file / ZYG_IDENTITY_FILE or ZYG_PASS
 inputs. The output is encrypted only with --encrypt, using the same flags as "zyg record" (--recipient, --recipients-file, --passphrase).
 
 Exit codes: 2 an input is unreadable, corrupt or cannot be decrypted; 3 usage or output error.`,
-	Args: cobra.MinimumNArgs(1),
-	Run: func(_ *cobra.Command, args []string) {
-		os.Exit(runMerge(args))
-	},
-}
-
-func init() {
-	mergeCmd.Flags().StringVarP(&mergeOut, "out", "o", "", "Output archive file")
-	mergeCmd.Flags().BoolVar(&mergeForce, "force", false, "Overwrite the output file if it exists")
-	mergeEnc.register(mergeCmd)
-	rootCmd.AddCommand(mergeCmd)
+		Args: cobra.MinimumNArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			return exitCodeErr(runMerge(app, opts, args))
+		},
+	}
+	cmd.Flags().StringVarP(&opts.out, "out", "o", "", "Output archive file")
+	cmd.Flags().BoolVar(&opts.force, "force", false, "Overwrite the output file if it exists")
+	opts.enc.register(cmd)
+	return cmd
 }

@@ -1,49 +1,48 @@
 package main
 
 import (
-	"fmt"
-	"os"
-
 	"github.com/mindfire/zygote/trace"
 	"github.com/spf13/cobra"
 )
 
-var (
-	splitOut   string
-	splitRuns  []string
-	splitForce bool
-	splitEnc   encryptFlags
-)
+type splitOptions struct {
+	out   string
+	runs  []string
+	force bool
+	enc   encryptFlags
+}
 
-func runSplit(archive string) int {
-	if splitOut == "" {
-		fmt.Fprintln(os.Stderr, "Error: --out is required")
+func runSplit(app *cliApp, opts splitOptions, archive string) int {
+	if opts.out == "" {
+		app.errorln("Error: --out is required")
 		return 3
 	}
-	exportOpts, err := splitEnc.exportOptions()
+	exportOpts, err := opts.enc.exportOptions()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		app.errorf("Error: %v\n", err)
 		return 3
 	}
-	importOpts, err := importOptions()
+	importOpts, err := app.importOptions()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		app.errorf("Error: %v\n", err)
 		return 3
 	}
 
-	written, err := trace.SplitFile(archive, splitOut, trace.SplitParams{Runs: splitRuns, Force: splitForce}, importOpts, exportOpts)
+	written, err := trace.SplitFile(archive, opts.out, trace.SplitParams{Runs: opts.runs, Force: opts.force}, importOpts, exportOpts)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		app.errorf("Error: %v\n", err)
 		return exitCodeFor(err)
 	}
-	fmt.Printf("split %d runs from %s into %s\n", len(written), archive, splitOut)
+	app.printf("split %d runs from %s into %s\n", len(written), archive, opts.out)
 	return 0
 }
 
-var splitCmd = &cobra.Command{
-	Use:   "split <archive.zip> -o <dir> [--run <name>]...",
-	Short: "Split a multi-run archive into single-run bundles",
-	Long: `Write each run of a multi-run archive (see "zyg merge") to <dir>/<run>.zip as a standard single-run bundle,
+func newSplitCmd(app *cliApp) *cobra.Command {
+	var opts splitOptions
+	cmd := &cobra.Command{
+		Use:   "split <archive.zip> -o <dir> [--run <name>]...",
+		Short: "Split a multi-run archive into single-run bundles",
+		Long: `Write each run of a multi-run archive (see "zyg merge") to <dir>/<run>.zip as a standard single-run bundle,
 or only the runs named with --run (repeatable; an unknown name is an error). <dir> is created if needed.
 
 Each output holds only the objects its run needs, and its trace.json is the run's original bytes, so it imports and replays exactly like
@@ -57,16 +56,14 @@ An encrypted archive is opened with --identity-file / ZYG_IDENTITY_FILE or ZYG_P
 only with --encrypt, using the same flags as "zyg record" (--recipient, --recipients-file, --passphrase).
 
 Exit codes: 2 the archive is unreadable, corrupt, cannot be decrypted or is a single-run bundle; 3 usage or output error.`,
-	Args: cobra.ExactArgs(1),
-	Run: func(_ *cobra.Command, args []string) {
-		os.Exit(runSplit(args[0]))
-	},
-}
-
-func init() {
-	splitCmd.Flags().StringVarP(&splitOut, "out", "o", "", "Output directory")
-	splitCmd.Flags().StringArrayVar(&splitRuns, "run", nil, "Run to extract (repeatable; default all runs)")
-	splitCmd.Flags().BoolVar(&splitForce, "force", false, "Overwrite existing files in the output directory")
-	splitEnc.register(splitCmd)
-	rootCmd.AddCommand(splitCmd)
+		Args: cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			return exitCodeErr(runSplit(app, opts, args[0]))
+		},
+	}
+	cmd.Flags().StringVarP(&opts.out, "out", "o", "", "Output directory")
+	cmd.Flags().StringArrayVar(&opts.runs, "run", nil, "Run to extract (repeatable; default all runs)")
+	cmd.Flags().BoolVar(&opts.force, "force", false, "Overwrite existing files in the output directory")
+	opts.enc.register(cmd)
+	return cmd
 }

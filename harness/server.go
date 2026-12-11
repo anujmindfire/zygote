@@ -134,7 +134,13 @@ func (s *Server) handleRequest(req *Request) error {
 					return err // Fail closed immediately, propagate Go error
 				}
 				res.Result = EffectResult{Value: val, Chunks: chunks, Mode: handlerMode()}
-			case hasAH && actor != "" && len(p.Chunks) == 0:
+			case actor != "" && len(p.Chunks) > 0:
+				res.Error = &Error{Code: ErrInvalidParams, Message: "Handler does not support actor with chunks"}
+			case actor != "":
+				if !hasAH {
+					res.Error = &Error{Code: ErrInvalidParams, Message: "Handler does not support actor"}
+					break
+				}
 				val, err := ah.EffectWithActor(actor, p.Op, p.Key, p.Value)
 				if err != nil {
 					return err // Fail closed immediately, propagate Go error
@@ -163,10 +169,15 @@ func (s *Server) handleRequest(req *Request) error {
 			res.Error = &Error{Code: ErrInvalidParams, Message: "Invalid step params"}
 		} else {
 			actor := p.GetActor()
-			parentID := p.GetParentID()
+			parentID := p.ParentID
 			var result *StepResult
 			var err error
-			if ah, ok := s.handler.(ActorHandler); ok && (actor != "" || parentID != nil) {
+			if actor != "" || parentID != nil {
+				ah, ok := s.handler.(ActorHandler)
+				if !ok {
+					res.Error = &Error{Code: ErrInvalidParams, Message: "Handler does not support actor or parent_id"}
+					break
+				}
 				result, err = ah.StepWithParent(actor, p.Name, parentID)
 			} else {
 				result, err = s.handler.Step(p.Name)

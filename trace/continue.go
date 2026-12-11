@@ -2,6 +2,7 @@ package trace
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"strconv"
@@ -34,7 +35,7 @@ type ContinuationRunner struct {
 func ContinueFromStep(store vfs.Store, bundle *Bundle, untilStep int, sourceBundle string) (*ContinuationRunner, error) {
 	allSteps := bundle.Recording.AllSteps()
 	if len(allSteps) == 0 {
-		return nil, fmt.Errorf("bundle has no steps")
+		return nil, errors.New("bundle has no steps")
 	}
 	if untilStep < 0 || untilStep >= len(allSteps) {
 		return nil, fmt.Errorf("continuation step %d out of range [0, %d]", untilStep, len(allSteps)-1)

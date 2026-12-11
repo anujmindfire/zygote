@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -17,26 +16,26 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var (
-	recordAgent    string
-	recordDir      string
-	recordOut      string
-	recordSign     bool
-	recordKey      string
-	recordCompress bool
-	recordAutoStep bool
-	recordEnc      encryptFlags
-)
+type recordOptions struct {
+	agent    string
+	dir      string
+	out      string
+	sign     bool
+	key      string
+	compress bool
+	autoStep bool
+	enc      encryptFlags
+}
 
-func runRecord() int {
-	if recordAgent == "" {
-		fmt.Fprintln(os.Stderr, "Error: --agent is required")
+func runRecord(app *cliApp, opts recordOptions) int {
+	if opts.agent == "" {
+		app.errorln("Error: --agent is required")
 		return 3
 	}
 
-	exportOpts, err := recordEnc.exportOptions()
+	exportOpts, err := opts.enc.exportOptions()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		app.errorf("Error: %v\n", err)
 		return 3
 	}
 
@@ -46,46 +45,50 @@ func runRecord() int {
 	// Setup signal handling for SIGINT and SIGTERM
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
 	go func() {
-		<-sigCh
-		fmt.Fprintln(os.Stderr, "\nReceived interrupt, finalizing recording...")
-		cancel()
+		select {
+		case <-sigCh:
+			app.errorln("\nReceived interrupt, finalizing recording...")
+			cancel()
+		case <-ctx.Done():
+		}
 	}()
 
 	store := vfs.NewMemStore()
-	var opts []trace.Option
-	if recordAutoStep {
-		opts = append(opts, trace.WithAutoStep())
+	var traceOpts []trace.Option
+	if opts.autoStep {
+		traceOpts = append(traceOpts, trace.WithAutoStep())
 	}
-	r := trace.Record(store, opts...)
+	r := trace.Record(store, traceOpts...)
 
-	adapter := localdir.New(recordDir)
+	adapter := localdir.New(opts.dir)
 	if err := adapter.Load(ctx, r.World()); err != nil {
-		fmt.Fprintf(os.Stderr, "Error loading directory: %v\n", err)
+		app.errorf("Error loading directory: %v\n", err)
 		return 3
 	}
 	r.Step("init")
 
-	cmd := exec.CommandContext(ctx, "sh", "-c", recordAgent) //nolint:gosec
+	cmd := exec.CommandContext(ctx, "sh", "-c", opts.agent) //nolint:gosec // user-specified agent command is intentionally executed via shell
 
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error creating stdout pipe: %v\n", err)
+		app.errorf("Error creating stdout pipe: %v\n", err)
 		return 3
 	}
 
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error creating stdin pipe: %v\n", err)
+		app.errorf("Error creating stdin pipe: %v\n", err)
 		return 3
 	}
 
-	cmd.Stderr = os.Stderr
-	cmd.Dir = recordDir
+	cmd.Stderr = app.stderr
+	cmd.Dir = opts.dir
 	cmd.Env = agentEnv()
 
 	if err := cmd.Start(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error starting agent: %v\n", err)
+		app.errorf("Error starting agent: %v\n", err)
 		return 3
 	}
 
@@ -97,10 +100,10 @@ func runRecord() int {
 
 	exitCode := 0
 	if srvErr != nil {
-		fmt.Fprintf(os.Stderr, "Harness protocol error (or agent stopped): %v\n", srvErr)
+		app.errorf("Harness protocol error (or agent stopped): %v\n", srvErr)
 		exitCode = 3
 	} else if cmdErr != nil && cmdErr.Error() != "signal: killed" {
-		fmt.Fprintf(os.Stderr, "Agent exited with error: %v\n", cmdErr)
+		app.errorf("Agent exited with error: %v\n", cmdErr)
 		exitCode = 3
 	}
 
@@ -118,61 +121,61 @@ func runRecord() int {
 		Store:     store,
 	}
 
-	policyPath := filepath.Join(recordDir, ".zygote", "redact.yaml")
+	policyPath := filepath.Join(opts.dir, ".zygote", "redact.yaml")
 	policy, err := redact.LoadPolicy(policyPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error loading redact policy: %v\n", err)
+		app.errorf("Error loading redact policy: %v\n", err)
 		return 3
 	}
 
 	cleanBundle, err := trace.RedactBundle(bundle, policy)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Redaction failed (fail-closed): %v\n", err)
+		app.errorf("Redaction failed (fail-closed): %v\n", err)
 		return 3
 	}
 
-	if recordSign || recordKey != "" {
-		if recordKey == "" {
-			fmt.Fprintln(os.Stderr, "Error: --key <private-key-file> is required when --sign is specified")
+	if opts.sign || opts.key != "" {
+		if opts.key == "" {
+			app.errorln("Error: --key <private-key-file> is required when --sign is specified")
 			return 3
 		}
-		pk, err := trace.LoadPrivateKey(recordKey)
+		pk, err := trace.LoadPrivateKey(opts.key)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error loading private key: %v\n", err)
+			app.errorf("Error loading private key: %v\n", err)
 			return 3
 		}
 		exportOpts = append(exportOpts, trace.WithSigningKey(pk))
 	}
 
-	if recordCompress {
+	if opts.compress {
 		exportOpts = append(exportOpts, trace.WithCompression(true))
 	}
 
-	if err := trace.ExportFile(recordOut, cleanBundle.Store, cleanBundle.Recording, exportOpts...); err != nil {
-		fmt.Fprintf(os.Stderr, "Error exporting bundle: %v\n", err)
+	if err := trace.ExportFile(opts.out, cleanBundle.Store, cleanBundle.Recording, exportOpts...); err != nil {
+		app.errorf("Error exporting bundle: %v\n", err)
 		return 3
 	}
 
-	fmt.Printf("Successfully recorded run to %s\n", recordOut)
+	app.printf("Successfully recorded run to %s\n", opts.out)
 	return exitCode
 }
 
-var recordCmd = &cobra.Command{
-	Use:   "record",
-	Short: "Record an agent run",
-	Run: func(_ *cobra.Command, _ []string) {
-		os.Exit(runRecord())
-	},
-}
-
-func init() {
-	recordCmd.Flags().StringVar(&recordAgent, "agent", "", "Agent command to run")
-	recordCmd.Flags().StringVar(&recordDir, "dir", ".", "Directory to record")
-	recordEnc.register(recordCmd)
-	recordCmd.Flags().StringVarP(&recordOut, "out", "o", "run.zip", "Output bundle file")
-	recordCmd.Flags().BoolVar(&recordSign, "sign", false, "Cryptographically sign bundle with an Ed25519 private key")
-	recordCmd.Flags().StringVar(&recordKey, "key", "", "Path to Ed25519 private key file")
-	recordCmd.Flags().BoolVar(&recordCompress, "compress", false, "Enable Zstandard (zstd) compression for bundle objects (FR-4.10)")
-	recordCmd.Flags().BoolVar(&recordAutoStep, "auto-step", false, "Derive steps automatically from tool effects")
-	rootCmd.AddCommand(recordCmd)
+func newRecordCmd(app *cliApp) *cobra.Command {
+	var opts recordOptions
+	cmd := &cobra.Command{
+		Use:   "record",
+		Short: "Record an agent run",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			return exitCodeErr(runRecord(app, opts))
+		},
+	}
+	cmd.Flags().StringVar(&opts.agent, "agent", "", "Agent command to run")
+	cmd.Flags().StringVar(&opts.dir, "dir", ".", "Directory to record")
+	opts.enc.register(cmd)
+	cmd.Flags().StringVarP(&opts.out, "out", "o", "run.zip", "Output bundle file")
+	cmd.Flags().BoolVar(&opts.sign, "sign", false, "Cryptographically sign bundle with an Ed25519 private key")
+	cmd.Flags().StringVar(&opts.key, "key", "", "Path to Ed25519 private key file")
+	cmd.Flags().BoolVar(&opts.compress, "compress", false, "Enable Zstandard (zstd) compression for bundle objects (FR-4.10)")
+	cmd.Flags().BoolVar(&opts.autoStep, "auto-step", false, "Derive steps automatically from tool effects")
+	return cmd
 }

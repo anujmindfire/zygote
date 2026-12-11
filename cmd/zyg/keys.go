@@ -13,22 +13,16 @@ import (
 )
 
 const (
-	envPassphrase     = "ZYG_PASSPHRASE"      //nolint:gosec
-	envPassphraseFile = "ZYG_PASSPHRASE_FILE" //nolint:gosec
+	envPassphrase     = "ZYG_PASSPHRASE"      //nolint:gosec // environment variable name, not a hardcoded credential
+	envPassphraseFile = "ZYG_PASSPHRASE_FILE" //nolint:gosec // environment variable name, not a hardcoded credential
 	envIdentityFile   = "ZYG_IDENTITY_FILE"
 )
-
-var identityFile string
 
 type encryptFlags struct {
 	encrypt        bool
 	recipients     []string
 	recipientsFile string
 	passphrase     bool
-}
-
-func init() {
-	rootCmd.PersistentFlags().StringVar(&identityFile, "identity-file", "", "age identity file for decrypting bundles (env "+envIdentityFile+")")
 }
 
 func (f *encryptFlags) register(cmd *cobra.Command) {
@@ -73,11 +67,11 @@ func (f *encryptFlags) exportOptions() ([]trace.ExportOption, error) {
 }
 
 func readRecipients(path string) ([]string, error) {
-	f, err := os.Open(path) //nolint:gosec
+	f, err := os.Open(path) //nolint:gosec // user-supplied recipients file path from CLI flag
 	if err != nil {
 		return nil, fmt.Errorf("reading recipients file: %w", err)
 	}
-	defer f.Close() //nolint:errcheck
+	defer f.Close() //nolint:errcheck // read-only file close error is non-actionable
 
 	var out []string
 	sc := bufio.NewScanner(f)
@@ -96,7 +90,7 @@ func readRecipients(path string) ([]string, error) {
 
 func passphraseFromEnv() (string, error) {
 	if path := os.Getenv(envPassphraseFile); path != "" {
-		b, err := os.ReadFile(path) //nolint:gosec
+		b, err := os.ReadFile(path) //nolint:gosec // user-supplied passphrase file path from env var
 		if err != nil {
 			return "", fmt.Errorf("reading %s: %w", envPassphraseFile, err)
 		}
@@ -105,9 +99,9 @@ func passphraseFromEnv() (string, error) {
 	return os.Getenv(envPassphrase), nil
 }
 
-func importOptions() ([]trace.ImportOption, error) {
+func (app *cliApp) importOptions() ([]trace.ImportOption, error) {
 	var opts []trace.ImportOption
-	path := identityFile
+	path := app.identityFile
 	if path == "" {
 		path = os.Getenv(envIdentityFile)
 	}
@@ -124,8 +118,8 @@ func importOptions() ([]trace.ImportOption, error) {
 	return opts, nil
 }
 
-func loadBundle(path string, store vfs.Store, extra ...trace.ImportOption) (trace.Bundle, error) {
-	opts, err := importOptions()
+func (app *cliApp) loadBundle(path string, store vfs.Store, extra ...trace.ImportOption) (trace.Bundle, error) {
+	opts, err := app.importOptions()
 	if err != nil {
 		return trace.Bundle{}, err
 	}
@@ -133,8 +127,8 @@ func loadBundle(path string, store vfs.Store, extra ...trace.ImportOption) (trac
 	return trace.ImportFile(path, store, opts...)
 }
 
-func openArchive(path string, extra ...trace.ImportOption) (*trace.Archive, error) {
-	opts, err := importOptions()
+func (app *cliApp) openArchive(path string, extra ...trace.ImportOption) (*trace.Archive, error) {
+	opts, err := app.importOptions()
 	if err != nil {
 		return nil, err
 	}

@@ -1,1 +1,20 @@
+# Go binaries, release artifacts, and coverage
 bin/
+dist/
+*.test
+*.out
+coverage.*
+
+# Environment & OS files
+.env
+.env.*
+.DS_Store
+
+# TypeScript client
+clients/typescript/node_modules/
+clients/typescript/dist/
+
+# Python client
+clients/python/**/__pycache__/
+clients/python/**/*.pyc
+clients/python/.pytest_cache/

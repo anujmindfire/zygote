@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"time"
 
@@ -83,20 +82,20 @@ func agentEndedNormally(waitErr error, killed bool) bool {
 	return errors.Is(waitErr, context.Canceled) || errors.As(waitErr, &exitErr)
 }
 
-func replayBundle(ctx context.Context, path, agentCmd string, timeout time.Duration, extra ...trace.ImportOption) replayOutcome {
-	return replayBundleWithSubstitution(ctx, path, agentCmd, timeout, nil, extra...)
+func (app *cliApp) replayBundle(ctx context.Context, path, agentCmd string, timeout time.Duration, extra ...trace.ImportOption) replayOutcome {
+	return app.replayBundleWithSubstitution(ctx, path, agentCmd, timeout, nil, extra...)
 }
 
-func replayBundleWithSubstitution(ctx context.Context, path, agentCmd string, timeout time.Duration, subst *trace.Substitution, extra ...trace.ImportOption) replayOutcome {
-	return replayWith(ctx, func(store vfs.Store) (trace.Bundle, error) { return loadBundle(path, store, extra...) }, agentCmd, timeout, subst)
+func (app *cliApp) replayBundleWithSubstitution(ctx context.Context, path, agentCmd string, timeout time.Duration, subst *trace.Substitution, extra ...trace.ImportOption) replayOutcome {
+	return app.replayWith(ctx, func(store vfs.Store) (trace.Bundle, error) { return app.loadBundle(path, store, extra...) }, agentCmd, timeout, subst)
 }
 
 // replayRun replays one run of an already opened archive, or the only run of a single-run bundle (named "").
-func replayRun(ctx context.Context, a *trace.Archive, run, agentCmd string, timeout time.Duration) replayOutcome {
-	return replayWith(ctx, func(store vfs.Store) (trace.Bundle, error) { return a.ImportRun(run, store) }, agentCmd, timeout, nil)
+func (app *cliApp) replayRun(ctx context.Context, a *trace.Archive, run, agentCmd string, timeout time.Duration) replayOutcome {
+	return app.replayWith(ctx, func(store vfs.Store) (trace.Bundle, error) { return a.ImportRun(run, store) }, agentCmd, timeout, nil)
 }
 
-func replayWith(ctx context.Context, load func(vfs.Store) (trace.Bundle, error), agentCmd string, timeout time.Duration, subst *trace.Substitution) replayOutcome {
+func (app *cliApp) replayWith(ctx context.Context, load func(vfs.Store) (trace.Bundle, error), agentCmd string, timeout time.Duration, subst *trace.Substitution) replayOutcome {
 	store := vfs.NewMemStore()
 
 	bundle, err := load(store)
@@ -118,7 +117,7 @@ func replayWith(ctx context.Context, load func(vfs.Store) (trace.Bundle, error),
 	runCtx, cancel := context.WithCancel(base)
 	defer cancel()
 
-	cmd := exec.CommandContext(runCtx, "sh", "-c", agentCmd) //nolint:gosec
+	cmd := exec.CommandContext(runCtx, "sh", "-c", agentCmd) //nolint:gosec // user-specified agent command is intentionally executed via shell
 	cmd.Env = agentEnv()
 
 	stdoutPipe, err := cmd.StdoutPipe()
@@ -129,7 +128,7 @@ func replayWith(ctx context.Context, load func(vfs.Store) (trace.Bundle, error),
 	if err != nil {
 		return failedReplay(verdictError, stagePipe, fmt.Errorf("creating stdin pipe: %w", err))
 	}
-	cmd.Stderr = os.Stderr
+	cmd.Stderr = app.stderr
 
 	if err := cmd.Start(); err != nil {
 		return failedReplay(verdictError, stageStart, err)

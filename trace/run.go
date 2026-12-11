@@ -3,6 +3,7 @@ package trace
 import (
 	"cmp"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -76,7 +77,7 @@ func (r *RunRecorder) addStep(name, actor string, metadata map[string]string) *S
 
 func (r *RunRecorder) addStepWithParent(name, actor string, parentID *int, metadata map[string]string) *Step {
 	snap := r.world.Snapshot()
-	effs := len(r.journal.Entries())
+	effs := r.journal.Len()
 
 	step := Step{
 		N:        r.stepBase,
@@ -219,7 +220,7 @@ func Replay(store vfs.Store, bundle *Bundle) (*RunReplayer, error) {
 func ReplayWithSubstitution(store vfs.Store, bundle *Bundle, subst *Substitution) (*RunReplayer, error) {
 	allSteps := bundle.Recording.AllSteps()
 	if len(allSteps) == 0 {
-		return nil, fmt.Errorf("bundle has no steps")
+		return nil, errors.New("bundle has no steps")
 	}
 
 	effects := bundle.Recording.Effects

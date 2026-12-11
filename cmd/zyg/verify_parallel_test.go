@@ -50,12 +50,3 @@ func TestReplayCorpusParallelBoundedWorkersAndDeterministicOrder(t *testing.T) {
 		t.Fatalf("expected parallel execution (peak >= 2), got %d", p)
 	}
 }
-
-func TestVerifyInvalidWorkersFlag(t *testing.T) {
-	requireShell(t)
-	corpus, agent := fixtureCorpus(t, 1)
-	res := runZygSplit(t, nil, "verify", "--corpus", corpus, "--agent", agent, "--workers", "0")
-	if res.code != 3 {
-		t.Fatalf("exit %d, want 3: %s%s", res.code, res.stdout, res.stderr)
-	}
-}

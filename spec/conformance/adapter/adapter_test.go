@@ -14,8 +14,8 @@ import (
 
 type specLocalDirFactory struct{}
 
-func (f *specLocalDirFactory) Name() string               { return "spec-localdir" }
-func (f *specLocalDirFactory) ExpectedTier() source.Tier  { return source.TierA }
+func (f *specLocalDirFactory) Name() string              { return "spec-localdir" }
+func (f *specLocalDirFactory) ExpectedTier() source.Tier { return source.TierA }
 func (f *specLocalDirFactory) Capabilities() conformance.Capabilities {
 	return conformance.Capabilities{
 		PreservesPermissionsOnLoad:  true,

@@ -20,7 +20,7 @@ func TestLoadAndApplyRoundTrip(t *testing.T, f AdapterFactory) {
 	t.Helper()
 
 	initialFiles := map[string][]byte{
-		"file1.txt":             []byte("hello world"),
+		"file1.txt":            []byte("hello world"),
 		"nested/sub/data.json": []byte(`{"key": "value"}`),
 	}
 
@@ -232,9 +232,9 @@ func TestExclusionPatterns(t *testing.T, f AdapterFactory) {
 	}
 
 	initialFiles := map[string][]byte{
-		"main.go":               []byte("package main"),
-		".git/config":           []byte("[core]"),
-		"passwords.secret":      []byte("secret data"),
+		"main.go":              []byte("package main"),
+		".git/config":          []byte("[core]"),
+		"passwords.secret":     []byte("secret data"),
 		"ignored_dir/file.txt": []byte("should be skipped"),
 	}
 

@@ -3,35 +3,30 @@ package main
 
 import (
 	"fmt"
-	"os"
+	"io"
 
 	"github.com/mindfire/zygote/trace"
 	"github.com/mindfire/zygote/vfs"
 	"github.com/spf13/cobra"
 )
 
-var stepsCmd = &cobra.Command{
-	Use:   "steps [run.zip]",
-	Short: "List steps in a recording",
-	Args:  cobra.ExactArgs(1),
-	Run: func(_ *cobra.Command, args []string) {
-		bundlePath := args[0]
-		store := vfs.NewMemStore()
+func runSteps(app *cliApp, bundlePath string) int {
+	store := vfs.NewMemStore()
 
-		bundle, err := loadBundle(bundlePath, store)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(2) // bundle invalid
-		}
+	bundle, err := app.loadBundle(bundlePath, store)
+	if err != nil {
+		app.errorf("Error: %v\n", err)
+		return 2 // bundle invalid
+	}
 
-		tree := trace.BuildStepTree(bundle.Recording.Steps)
+	tree := trace.BuildStepTree(bundle.Recording.Steps)
 
-		fmt.Printf("%-5s %-30s %-12s %-8s %s\n", "STEP", "NAME", "HASH", "EFFECTS", "ACTOR")
-		printStepTree(tree, "")
-	},
+	app.printf("%-5s %-30s %-12s %-8s %s\n", "STEP", "NAME", "HASH", "EFFECTS", "ACTOR")
+	printStepTree(app.stdout, tree, "")
+	return 0
 }
 
-func printStepTree(steps []trace.Step, indent string) {
+func printStepTree(w io.Writer, steps []trace.Step, indent string) {
 	for i, s := range steps {
 		hashStr := s.Root
 		if len(hashStr) > 8 {
@@ -52,20 +47,25 @@ func printStepTree(steps []trace.Step, indent string) {
 				linePrefix = indent + "├── "
 				nextIndent = indent + "│   "
 			}
-		} else {
-			if len(s.Children) > 0 {
-				nextIndent = "  "
-			}
+		} else if len(s.Children) > 0 {
+			nextIndent = "  "
 		}
 
 		displayName := linePrefix + s.Name
-		fmt.Printf("%-5d %-30s %-12s %-8d %s\n", s.N, displayName, hashStr, s.Effects, actorStr)
+		_, _ = fmt.Fprintf(w, "%-5d %-30s %-12s %-8d %s\n", s.N, displayName, hashStr, s.Effects, actorStr)
 		if len(s.Children) > 0 {
-			printStepTree(s.Children, nextIndent)
+			printStepTree(w, s.Children, nextIndent)
 		}
 	}
 }
 
-func init() {
-	rootCmd.AddCommand(stepsCmd)
+func newStepsCmd(app *cliApp) *cobra.Command {
+	return &cobra.Command{
+		Use:   "steps [run.zip]",
+		Short: "List steps in a recording",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			return exitCodeErr(runSteps(app, args[0]))
+		},
+	}
 }

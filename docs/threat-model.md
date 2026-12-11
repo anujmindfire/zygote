@@ -16,9 +16,11 @@
 ## 2. Adversaries & Threat Scenarios
 
 ### 2.1 Primary Adversary: Accidental Disclosure by the Bundle Author
+
 Because `run.zip` bundles are designed to be attached to bug reports and CI artifacts, they carry workspace files and model prompts by default (NFR-4.2). The primary risk is a developer accidentally publishing API keys, credentials, or proprietary source code.
 
 **Defenses:**
+
 - **Record-Time Secret Scanning (FR-9.1):** Embedded `gitleaks` ruleset (`pkg/redact/rules.toml`) scans every file and effect value prior to export.
 - **Fail-Closed Export (FR-9.5):** A secret match without an explicit `.zygote/redact.yaml` policy blocks export rather than emitting the credential.
 - **Repository Redaction Policy & Digest-Only Retention (FR-9.2, FR-9.3):** Excludes sensitive paths/effect categories or replaces effect payloads with cryptographic digests.
@@ -27,9 +29,11 @@ Because `run.zip` bundles are designed to be attached to bug reports and CI arti
 - **Encryption at Rest (FR-9.6):** Optional `age` (X25519 recipient or scrypt passphrase) encryption protects bundles shared over untrusted storage; decryption keys are stripped from child agent environments (`agentEnv()`).
 
 ### 2.2 Secondary Adversary: Hostile / Tampered Bundle Sent to a Victim
+
 An attacker crafts a malicious `run.zip` to compromise a developer's machine or CI runner during `zyg inspect`, `zyg replay`, `zyg fork`, `zyg merge`, or `zyg verify`.
 
 **Defenses:**
+
 - **No Code Execution from Bundles (NFR-4.4):** A bundle is inert data (`trace.json` + content-addressed objects). Replay only executes the user-supplied `--agent` binary.
 - **Strict Path Validation & Zip-Slip Protection (FR-1.7, FR-7.5, NFR-4.1, NFR-4.3):** Absolute paths, `..`, `.`, and doubled separators are rejected in VFS, adapters, and zip extraction. Symlinks and non-regular files are never followed (FR-1.10).
 - **Cryptographic Integrity on Import (FR-4.3, FR-4.4, NFR-3.2, NFR-3.3):** Every object in `objects/` is hashed with BLAKE3 and verified against its filename; every step root and CAS effect reference (`value_ref`) is verified reachable before import succeeds.
@@ -37,18 +41,21 @@ An attacker crafts a malicious `run.zip` to compromise a developer's machine or 
 - **Atomic Writes (NFR-3.1):** On-disk CAS objects and rewritten approval/bundle files use write-temp-and-rename so interrupted writes never corrupt existing data.
 
 ### 2.3 Tertiary Threats: CI & Adapter Boundaries
+
 - **PR Comment Injection (M3-P3):** `zyg verify --markdown` escapes Markdown table cells, truncates messages, and caps output size; fork PRs without `pull-requests: write` fall back to the job summary.
 - **Adapter Credential Leakage:** Remote sandbox adapters (`agentos`, `e2b`, `daytona`, `oci`) scrub authentication tokens from error messages and live in isolated Go modules so third-party SDKs never enter the core dependency graph.
 
 ---
 
 ## 3. Explicitly Out of Scope for v1
+
 - **Compromised `--agent` binary:** Zygote treats the user's agent process as trusted to execute locally (sandboxing the agent process itself is the responsibility of the OS/container/sandbox runtime).
 - **Confidentiality of unencrypted bundles:** Anyone holding an unencrypted `run.zip` can read its non-redacted contents via `unzip`. Use `--encrypt` (FR-9.6) or `zyg redact` (FR-9.4) before sharing sensitive runs.
 
 ---
 
 ## 4. Minor Release Review Checklist
+
 - [ ] Verify embedded `gitleaks` ruleset is current and fail-closed redaction tests pass.
 - [ ] Verify `govulncheck ./...` reports zero known vulnerabilities in core and adapter modules.
 - [ ] Verify air-gap replay test (`TestReplayAirGapZeroNetwork`, NFR-4.5) passes in CI.
