@@ -10,8 +10,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mindfire/zygote/trace"
 	"github.com/spf13/cobra"
+
+	"github.com/mindfire/zygote/journal"
+	"github.com/mindfire/zygote/trace"
 )
 
 var (
@@ -31,6 +33,7 @@ type divergenceOutput struct {
 	Class        string              `json:"class"`
 	Step         int                 `json:"step"`
 	Message      string              `json:"message"`
+	Diff         []journal.FileDiff  `json:"diff,omitempty"`
 	Substitution *substitutionOutput `json:"substitution,omitempty"`
 }
 
@@ -67,6 +70,7 @@ func printReplayOutcome(o replayOutcome, substOut *substitutionOutput, substFile
 				Class:        string(d.Class),
 				Step:         d.Step,
 				Message:      d.Message,
+				Diff:         d.Diff,
 				Substitution: substOut,
 			})
 			fmt.Println(string(b))
