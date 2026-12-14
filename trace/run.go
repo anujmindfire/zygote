@@ -211,6 +211,9 @@ func Replay(store vfs.Store, bundle *Bundle) (*RunReplayer, error) {
 // ReplayWithSubstitution initializes a RunReplayer from a Bundle, optionally applying
 // an in-memory substitution of a recorded effect (FR-5.7).
 // The substitution is strictly in-memory and never alters the original bundle or storage objects.
+// If the substituted effect had streaming chunks (FR-2.8), they are dropped; if its
+// original value was stored in CAS (FR-2.9), the reference is cleared in favor of the
+// substituted in-memory bytes.
 func ReplayWithSubstitution(store vfs.Store, bundle *Bundle, subst *Substitution) (*RunReplayer, error) {
 	allSteps := bundle.Recording.AllSteps()
 	if len(allSteps) == 0 {
@@ -219,23 +222,30 @@ func ReplayWithSubstitution(store vfs.Store, bundle *Bundle, subst *Substitution
 
 	effects := bundle.Recording.Effects
 	if subst != nil {
-		targetIdx := -1
-		for i, eff := range bundle.Recording.Effects {
-			if eff.Seq == subst.Seq {
-				targetIdx = i
-				break
-			}
+		if subst.Seq < 0 {
+			return nil, fmt.Errorf("invalid effect sequence %d", subst.Seq)
 		}
-		if targetIdx == -1 {
+		cloned := make([]journal.Entry, len(effects))
+		found := false
+		for i, e := range effects {
+			e.Value = append([]byte(nil), e.Value...)
+			e.Chunks = append([]int(nil), e.Chunks...)
+			if e.Seq == subst.Seq {
+				if subst.Value == nil {
+					e.Value = []byte{}
+				} else {
+					e.Value = append([]byte(nil), subst.Value...)
+				}
+				e.ValueRef = ""
+				e.ValueSize = 0
+				e.Chunks = nil
+				found = true
+			}
+			cloned[i] = e
+		}
+		if !found {
 			return nil, fmt.Errorf("effect sequence %d not found in recording", subst.Seq)
 		}
-
-		cloned := make([]journal.Entry, len(bundle.Recording.Effects))
-		copy(cloned, bundle.Recording.Effects)
-		cloned[targetIdx].Value = append([]byte(nil), subst.Value...)
-		cloned[targetIdx].ValueRef = ""
-		cloned[targetIdx].ValueSize = 0
-		cloned[targetIdx].Chunks = nil
 		effects = cloned
 	}
 

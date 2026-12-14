@@ -42,7 +42,8 @@ type HandshakeParams struct {
 
 // HandshakeResult payload.
 type HandshakeResult struct {
-	Version int `json:"version"`
+	Version int    `json:"version"`
+	Mode    string `json:"mode,omitempty"`
 }
 
 // EffectParams payload.
@@ -67,6 +68,7 @@ func (p *EffectParams) GetActor() string {
 type EffectResult struct {
 	Value  []byte `json:"value"`
 	Chunks []int  `json:"chunks,omitempty"`
+	Mode   string `json:"mode,omitempty"`
 }
 
 // StepParams payload.
@@ -99,4 +101,5 @@ type StepResult struct {
 	Match    bool   `json:"match"`
 	Expected string `json:"expected"`
 	Actual   string `json:"actual"`
+	Mode     string `json:"mode,omitempty"`
 }

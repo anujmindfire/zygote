@@ -98,7 +98,11 @@ func (s *Server) handleRequest(req *Request) error {
 			if err != nil {
 				res.Error = &Error{Code: ErrInternal, Message: err.Error()}
 			} else {
-				res.Result = HandshakeResult{Version: v}
+				var mode string
+				if mr, ok := s.handler.(ModeReporter); ok {
+					mode = mr.Mode()
+				}
+				res.Result = HandshakeResult{Version: v, Mode: mode}
 			}
 		}
 
@@ -111,25 +115,31 @@ func (s *Server) handleRequest(req *Request) error {
 			ach, hasACH := s.handler.(ActorChunkedHandler)
 			ah, hasAH := s.handler.(ActorHandler)
 			ch, hasCH := s.handler.(ChunkedHandler)
+			handlerMode := func() string {
+				if mr, ok := s.handler.(ModeReporter); ok {
+					return mr.Mode()
+				}
+				return ""
+			}
 			switch {
 			case hasACH:
 				val, chunks, err := ach.EffectChunksWithActor(actor, p.Op, p.Key, p.Value, p.Chunks)
 				if err != nil {
 					return err // Fail closed immediately, propagate Go error
 				}
-				res.Result = EffectResult{Value: val, Chunks: chunks}
+				res.Result = EffectResult{Value: val, Chunks: chunks, Mode: handlerMode()}
 			case hasAH && actor != "" && len(p.Chunks) == 0:
 				val, err := ah.EffectWithActor(actor, p.Op, p.Key, p.Value)
 				if err != nil {
 					return err // Fail closed immediately, propagate Go error
 				}
-				res.Result = EffectResult{Value: val}
+				res.Result = EffectResult{Value: val, Mode: handlerMode()}
 			case hasCH:
 				val, chunks, err := ch.EffectChunks(p.Op, p.Key, p.Value, p.Chunks)
 				if err != nil {
 					return err // Fail closed immediately, propagate Go error
 				}
-				res.Result = EffectResult{Value: val, Chunks: chunks}
+				res.Result = EffectResult{Value: val, Chunks: chunks, Mode: handlerMode()}
 			case len(p.Chunks) > 0:
 				res.Error = &Error{Code: ErrInvalidParams, Message: "Handler does not support chunks"}
 			default:
@@ -137,7 +147,7 @@ func (s *Server) handleRequest(req *Request) error {
 				if err != nil {
 					return err // Fail closed immediately, propagate Go error
 				}
-				res.Result = EffectResult{Value: val}
+				res.Result = EffectResult{Value: val, Mode: handlerMode()}
 			}
 		}
 
