@@ -237,6 +237,7 @@ func (c *ContinuationRunner) enterLive() error {
 	prefixSteps[c.untilStep].Effects = consumed
 
 	c.recorder = &RunRecorder{
+		store:    c.store,
 		world:    vfs.Fork(c.store, snap),
 		journal:  journal.NewRecorderFrom(prefixEffects),
 		steps:    prefixSteps,

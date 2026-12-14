@@ -15,6 +15,7 @@ import (
 // RunRecorder orchestrates the agent's live filesystem (World) and its
 // nondeterministic effects (Journal), allowing discrete Steps to be captured.
 type RunRecorder struct {
+	store    vfs.Store
 	world    *vfs.World
 	journal  *journal.Recorder
 	steps    []Step
@@ -26,6 +27,7 @@ type RunRecorder struct {
 // Record begins a new trace tracking session on top of a store.
 func Record(store vfs.Store, opts ...Option) *RunRecorder {
 	r := &RunRecorder{
+		store:   store,
 		world:   vfs.NewWorld(store),
 		journal: journal.NewRecorder(),
 		steps:   make([]Step, 0),

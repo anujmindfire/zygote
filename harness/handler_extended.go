@@ -1,0 +1,194 @@
+package harness
+
+import (
+	"context"
+	"encoding/hex"
+	"fmt"
+	"sort"
+
+	"github.com/mindfire/zygote/source/localdir"
+	"github.com/mindfire/zygote/vfs"
+)
+
+// ExtendedHandler is implemented by handlers that support the full SRS §5.3
+// stdio JSON-RPC method set: input, fs.read, fs.write, fs.list, materialise, and done.
+type ExtendedHandler interface {
+	Input(name string, files map[string][]byte) (*StepResult, error)
+	FSRead(path string) ([]byte, error)
+	FSWrite(path string, data []byte, mode uint32) error
+	FSList(path string) ([]FSEntry, error)
+	Materialise(dir string) error
+	Done() error
+}
+
+// InputParams payload for the "input" JSON-RPC method (SRS §5.3).
+type InputParams struct {
+	Name  string            `json:"name"`
+	Files map[string][]byte `json:"files,omitempty"`
+}
+
+// FSReadParams payload for "fs.read".
+type FSReadParams struct {
+	Path string `json:"path"`
+}
+
+// FSReadResult payload for "fs.read".
+type FSReadResult struct {
+	Data []byte `json:"data"`
+}
+
+// FSWriteParams payload for "fs.write".
+type FSWriteParams struct {
+	Path string `json:"path"`
+	Data []byte `json:"data"`
+	Mode uint32 `json:"mode,omitempty"`
+}
+
+// FSWriteResult payload for "fs.write".
+type FSWriteResult struct {
+	OK bool `json:"ok"`
+}
+
+// FSListParams payload for "fs.list".
+type FSListParams struct {
+	Path string `json:"path,omitempty"`
+}
+
+// FSEntry describes one directory entry returned by "fs.list".
+type FSEntry struct {
+	Name  string `json:"name"`
+	IsDir bool   `json:"is_dir"`
+}
+
+// FSListResult payload for "fs.list".
+type FSListResult struct {
+	Entries []FSEntry `json:"entries"`
+}
+
+// MaterialiseParams payload for "materialise".
+type MaterialiseParams struct {
+	Dir string `json:"dir"`
+}
+
+// MaterialiseResult payload for "materialise".
+type MaterialiseResult struct {
+	OK bool `json:"ok"`
+}
+
+// DoneResult payload for "done".
+type DoneResult struct {
+	OK bool `json:"ok"`
+}
+
+func fsListWorld(w *vfs.World, p string) ([]FSEntry, error) {
+	if p == "" {
+		p = "."
+	}
+	entries, err := w.ReadDir(p)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]FSEntry, len(entries))
+	for i, e := range entries {
+		out[i] = FSEntry{Name: e.Name(), IsDir: e.IsDir()}
+	}
+	return out, nil
+}
+
+// Input loads files into the recorded world and closes a named input step.
+func (h *RecordHandler) Input(name string, files map[string][]byte) (*StepResult, error) {
+	err := h.r.Input(name, func(w *vfs.World) error {
+		paths := make([]string, 0, len(files))
+		for p := range files {
+			paths = append(paths, p)
+		}
+		sort.Strings(paths)
+		for _, p := range paths {
+			if err := w.WriteFile(p, files[p], 0o644); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	root := h.r.World().Snapshot().Root
+	hashStr := hex.EncodeToString(root[:])
+	return &StepResult{Match: true, Expected: hashStr, Actual: hashStr}, nil
+}
+
+// FSRead reads a file from the live world.
+func (h *RecordHandler) FSRead(path string) ([]byte, error) {
+	return h.r.World().ReadFile(path)
+}
+
+// FSWrite writes a file to the live world.
+func (h *RecordHandler) FSWrite(path string, data []byte, mode uint32) error {
+	if mode == 0 {
+		mode = 0o644
+	}
+	return h.r.World().WriteFile(path, data, mode)
+}
+
+// FSList lists a directory in the live world.
+func (h *RecordHandler) FSList(path string) ([]FSEntry, error) {
+	return fsListWorld(h.r.World(), path)
+}
+
+// Materialise exports the live world to a local directory.
+func (h *RecordHandler) Materialise(dir string) error {
+	if dir == "" {
+		return fmt.Errorf("dir is required")
+	}
+	return localdir.New(dir).Apply(context.Background(), h.r.World())
+}
+
+// Done cleanly ends the recording session.
+func (h *RecordHandler) Done() error {
+	return nil
+}
+
+// Input restores the recorded input step during replay without applying caller files (FR-3.3).
+func (h *ReplayHandler) Input(name string, _ map[string][]byte) (*StepResult, error) {
+	chk, err := h.r.Input(name, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &StepResult{
+		Match:    chk.Match,
+		Expected: hex.EncodeToString(chk.Expected.Root[:]),
+		Actual:   hex.EncodeToString(chk.Actual.Root[:]),
+	}, nil
+}
+
+// FSRead reads a file from the replayed world.
+func (h *ReplayHandler) FSRead(path string) ([]byte, error) {
+	return h.r.World().ReadFile(path)
+}
+
+// FSWrite writes a file into the replayed world.
+func (h *ReplayHandler) FSWrite(path string, data []byte, mode uint32) error {
+	if mode == 0 {
+		mode = 0o644
+	}
+	return h.r.World().WriteFile(path, data, mode)
+}
+
+// FSList lists a directory in the replayed world.
+func (h *ReplayHandler) FSList(path string) ([]FSEntry, error) {
+	return fsListWorld(h.r.World(), path)
+}
+
+// Materialise exports the replayed world to a local directory.
+func (h *ReplayHandler) Materialise(dir string) error {
+	if dir == "" {
+		return fmt.Errorf("dir is required")
+	}
+	return localdir.New(dir).Apply(context.Background(), h.r.World())
+}
+
+// Done cleanly ends the replay session.
+func (h *ReplayHandler) Done() error {
+	return nil
+}

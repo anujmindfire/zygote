@@ -143,6 +143,29 @@ func (r *Recorder) Entries() []Entry {
 	return out
 }
 
+// Truncate discards recorded effects at index >= n and resets the sequence counters (FR-3.6).
+func (r *Recorder) Truncate(n int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if n < 0 {
+		n = 0
+	}
+	if n < len(r.entries) {
+		r.entries = r.entries[:n]
+		r.seq = n
+		actorSeqs := make(map[string]int)
+		for _, e := range r.entries {
+			norm := normalizeActor(e.Actor)
+			if e.ActorSeq >= actorSeqs[norm] {
+				actorSeqs[norm] = e.ActorSeq + 1
+			} else {
+				actorSeqs[norm]++
+			}
+		}
+		r.actorSeqs = actorSeqs
+	}
+}
+
 // ActorEntries returns a copy of the recorded effect log for a specific actor.
 func (r *Recorder) ActorEntries(actor string) []Entry {
 	r.mu.Lock()
