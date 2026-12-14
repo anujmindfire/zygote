@@ -60,6 +60,12 @@ func verifyNode(ctx context.Context, store Store, h Hash, kind Kind, visited map
 				return err
 			}
 		}
+	} else if chunkHashes, ok := DecodeChunkManifest(b); ok {
+		for _, ch := range chunkHashes {
+			if err := verifyNode(ctx, store, ch, KindFile, visited); err != nil {
+				return err
+			}
+		}
 	}
 
 	return nil
@@ -107,6 +113,12 @@ func collectReachable(ctx context.Context, store Store, h Hash, kind Kind, reach
 
 		for _, entry := range tree {
 			if err := collectReachable(ctx, store, entry.Hash, entry.Kind, reachable); err != nil {
+				return err
+			}
+		}
+	} else if chunkHashes, ok := DecodeChunkManifest(b); ok {
+		for _, ch := range chunkHashes {
+			if err := collectReachable(ctx, store, ch, KindFile, reachable); err != nil {
 				return err
 			}
 		}

@@ -92,12 +92,34 @@ func (w *World) WriteFile(p string, data []byte, mode uint32) error {
 		return err
 	}
 
+	return w.putFileEntry(p, blobHash, mode, int64(len(data)))
+}
+
+// WriteFileChunked writes a file to the world using content-defined chunking (FR-1.12)
+// when len(data) >= cfg.Threshold, falling back to WriteFile for smaller files.
+func (w *World) WriteFileChunked(p string, data []byte, mode uint32, cfg CDCConfig) error {
+	if !isValidPath(p) {
+		return ErrInvalidPath
+	}
+	cfg = normalizeCDCConfig(cfg)
+	if len(data) < cfg.Threshold {
+		return w.WriteFile(p, data, mode)
+	}
+
+	manifestHash, _, err := StoreChunked(w.store, data, cfg)
+	if err != nil {
+		return err
+	}
+	return w.putFileEntry(p, manifestHash, mode, int64(len(data)))
+}
+
+func (w *World) putFileEntry(p string, blobHash Hash, mode uint32, size int64) error {
 	entry := Entry{
 		Name: path.Base(p),
 		Kind: KindFile,
 		Hash: blobHash,
 		Mode: mode,
-		Size: int64(len(data)), //nolint:gosec
+		Size: size,
 	}
 
 	parts := strings.Split(p, "/")
@@ -167,7 +189,8 @@ func (w *World) putEntry(dirHash Hash, dirs []string, entry Entry) (Hash, error)
 	return w.saveTree(t)
 }
 
-// ReadFile reads the content of a file from the world.
+// ReadFile reads the content of a file from the world, transparently reassembling
+// content-defined chunks when the file is stored as a CDC manifest (FR-1.12).
 func (w *World) ReadFile(p string) ([]byte, error) {
 	if !isValidPath(p) {
 		return nil, ErrInvalidPath
@@ -181,11 +204,7 @@ func (w *World) ReadFile(p string) ([]byte, error) {
 		return nil, ErrIsDir
 	}
 
-	b, ok := w.store.Get(entry.Hash)
-	if !ok {
-		return nil, ErrNotFound
-	}
-	return b, nil
+	return ReadChunked(w.store, entry.Hash)
 }
 
 func (w *World) getEntry(p string) (Entry, error) {
