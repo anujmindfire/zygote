@@ -1,9 +1,9 @@
 # zygote Format Specification — v1
 
-**Document Status:** Standard (M4)  
-**Version:** 1.0.0  
-**License:** CC-BY-4.0  
-**Date:** 2026-11-16  
+**Document Status:** Standard (M4)
+**Version:** 1.0.0
+**License:** CC-BY-4.0
+**Date:** 2026-11-16
 
 ---
 

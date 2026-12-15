@@ -1,6 +1,6 @@
 # Zygote Threat Model (SRS NFR-4.7)
 
-**Scope:** Zygote flight recorder library (`vfs`, `journal`, `trace`, `harness`, `mcp`, `internal/redact`), CLI (`zyg`), and runtime adapters (`source/*`).  
+**Scope:** Zygote flight recorder library (`vfs`, `journal`, `trace`, `harness`, `mcp`, `internal/redact`), CLI (`zyg`), and runtime adapters (`source/*`).
 **Review Cadence:** Reviewed on every minor release (`0.x`, `1.x`).
 
 ---
