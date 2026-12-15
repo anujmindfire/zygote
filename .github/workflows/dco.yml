@@ -1,16 +1,20 @@
-name: DCO
+name: DCO & Commit Lint
 on:
   pull_request:
-    branches: [ main ]
+    branches: [ main, development ]
 jobs:
-  check-dco:
+  check-commits:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Check DCO
+      - name: Check Conventional Commits and DCO sign-off
         run: |
+          tmpfile=$(mktemp)
+          trap 'rm -f "$tmpfile"' EXIT
           for commit in $(git rev-list --no-merges ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}); do
-            git log -1 --format=%B $commit | grep -qi "Signed-off-by:" || { echo "Commit $commit is missing DCO sign-off"; exit 1; }
+            git log -1 --format=%B "$commit" > "$tmpfile"
+            echo "Checking commit $commit..."
+            bash scripts/hooks/commit-msg.sh "$tmpfile"
           done

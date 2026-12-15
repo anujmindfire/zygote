@@ -8,8 +8,7 @@ Record any agent run, replay it exactly, fork it at the step where it went wrong
 [![Go Reference](https://pkg.go.dev/badge/github.com/mindfire-test/zygote.svg)](https://pkg.go.dev/github.com/mindfire-test/zygote)
 [![Go Report Card](https://goreportcard.com/badge/github.com/mindfire-test/zygote)](https://goreportcard.com/report/github.com/mindfire-test/zygote)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-![Go 1.24+](https://img.shields.io/badge/go-1.24%2B-00ADD8.svg)
-![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)
+![Go 1.26.10+](https://img.shields.io/badge/go-1.26.10%2B-00ADD8.svg)
 
 </div>
 
@@ -36,10 +35,11 @@ constant by replaying its recorded answers, so the only thing that could have
 moved the world hash was the agent's own logic — and you get the step and the
 file.
 
-> **Status: v0.x prototype.** The library works, is tested under `-race`, and has
-> zero dependencies. The `zyg` CLI, the language-independent harness, and
-> redaction are specified but **not built** — see [Project status](#project-status).
-> The recording format will break before v1.
+> **Status: v0.x.** The core library (`vfs`, `journal`, `trace`), the `zyg` CLI,
+> the stdio JSON-RPC harness (with Python and TypeScript clients), redaction,
+> bundle signing/encryption, MCP server, source adapters, and the `spec/v1`
+> conformance suite are implemented and tested under `-race` — see
+> [Project status](#project-status).
 
 ---
 
@@ -248,9 +248,10 @@ buried.
 - **Adapters have honest fidelity tiers.** Tier A captures every file at any
   point (`localdir`). Tier B captures state at step boundaries only. Tier C
   captures only what the runtime chooses to expose.
-- **Bundles contain your source and your prompts.** Redaction and secret
-  scanning are specified for M1 and **not yet implemented**. Until then, treat a
-  bundle as sensitive and do not attach one to a public issue.
+- **Bundles contain your source and your prompts.** Use `zyg redact` with a
+  `.zygote/redact.yaml` policy to strip secrets or exclude sensitive paths, and
+  `--encrypt` (age X25519 recipients or passphrase) when sharing bundles. Treat
+  unredacted bundles as sensitive and do not attach them to public issues.
 - **No semantic diffing.** zygote reports file-level change. Symbol-level
   analysis belongs to a layer above.
 
@@ -264,48 +265,108 @@ On a 4 vCPU reference node, `go test -race ./...` green.
 | Two 200-file forks, each rewriting one file | **6 new objects**, not 400 |
 | A four-step recorded run, bundled | **~7 KB**, self-contained |
 | `fstest.TestFS` conformance | passes |
-| Direct dependencies | **0** |
-| Source | 3,079 lines of Go |
+| Direct dependencies (root module) | **7** (budget: 15) |
 
 ## Project status
 
 | Package | What | Status |
 |---|---|---|
-| `vfs` | Content-addressed CoW worlds; snapshot, fork, diff, reachability, integrity | ✅ implemented |
-| `journal` | Ordered effect log; record, replay, divergence detection | ✅ implemented |
-| `trace` | Runs, steps, inputs, effects, per-step verification, portable bundles | ✅ implemented |
+| `vfs` | Content-addressed CoW worlds; snapshot, fork, diff, reachability, integrity, GC | ✅ implemented |
+| `journal` | Ordered effect log; record, replay, divergence detection, streaming chunks | ✅ implemented |
+| `trace` | Runs, steps, inputs, effects, per-step verification, portable bundles, signing, encryption, multi-run archives | ✅ implemented |
+| `harness` | Stdio JSON-RPC 2.0 server with per-actor queues so agents in **any language** can be recorded (`clients/python`, `clients/typescript`) | ✅ implemented |
+| `internal/redact` | Secret scanning, path exclusion, policy-driven redaction | ✅ implemented |
+| `cmd/zyg` | CLI: `record`, `replay`, `steps`, `diff`, `fork`, `verify`, `redact`, `inspect`, `gc`, `merge`, `split`, `mcp` | ✅ implemented |
 | `source/localdir` | Adapter for agents that edit a working directory | ✅ implemented |
-| `harness` | Stdio JSON-RPC so agents in **any language** can be recorded | M1 |
-| `redact` | Secret scanning, path exclusion, digest-only retention | M1 |
-| `cmd/zyg` | CLI: `record`, `replay`, `steps`, `diff`, `fork`, `verify`, `gc` | M1 |
-| `source/*` | Adapters for agentOS, E2B, Daytona, OCI | M2 |
-| `mcp` | MCP server | M2 |
-| `ci` | `zyg verify` corpus runner + GitHub Action | M3 |
-| `spec/v1` | Format specification and conformance suite | M4 |
+| `source/*` | Adapters for agentOS, E2B, Daytona, OCI | ✅ implemented |
+| `mcp` | MCP server (`zyg mcp`) | ✅ implemented |
+| `ci` | `zyg verify --corpus` runner + GitHub Action | ✅ implemented |
+| `spec/v1` | Format specification, JSON schema, and conformance suite | ✅ implemented |
 
-**39 of 78 functional requirements implemented.** Full breakdown in [SRS.md](SRS.md).
+## CLI reference
 
-### Coming in M1
+Build the CLI with `make build` (`bin/zyg`) or `go install github.com/mindfire-test/zygote/cmd/zyg@latest`.
+
+Global flags available on all commands: `--identity-file <path>` (or `ZYG_IDENTITY_FILE`), `-v`/`--verbose` (structured `log/slog` debug logs on `stderr`), and `--version`.
+
+> **Security note:** `--agent` executes via `sh -c` and is **trusted input only**.
+
+### Record & replay
 
 ```bash
-zyg record --agent ./my-agent --dir ./repo -o run.zip
-zyg replay run.zip --agent ./my-agent
-zyg steps  run.zip
-zyg fork   run.zip 2 --into ./branch
-zyg verify --corpus ./recordings --agent ./my-agent
+# Record an agent run (optional zstd compression, Ed25519 signing, age encryption)
+zyg record --dir ./repo --agent ./my-agent -o run.zip \
+  [--auto-step] [--compress] [--sign --key signing.key] \
+  [--encrypt --recipient <age-pubkey> | --recipients-file <file> | --passphrase]
+
+# Replay a bundle offline (exact match, JSON output, signature verification, what-if substitution)
+zyg replay run.zip --agent ./my-agent \
+  [--json] [--verify-key signing.pub] [--substitute <seq>=<file>]
+
+# Replay up to step K, then switch to live recording into a new bundle
+zyg replay run.zip --agent ./my-agent --until 2 --continue-live -o continued.zip \
+  [--policy .zygote/redact.yaml]
 ```
 
-Plus a stdio protocol and thin Python/TypeScript clients, so the agent being
-recorded does not have to be written in Go. That is the highest-priority work in
-the project — see [DESIGN.md](DESIGN.md) for why.
+### Verify a bundle or corpus
+
+```bash
+# Verify a single bundle's cryptographic integrity and detached Ed25519 signature
+zyg verify run.zip [--verify-key signing.pub]
+
+# Replay a corpus directory, single bundle, or merged multi-run archive
+zyg verify --corpus ./recordings --agent ./my-agent \
+  [--verify-key signing.pub] [--approvals <file>] [--approve <rec> --reason "<text>"] \
+  [--json] [--markdown report.md] [--timeout 5m] [-j 8]
+```
+
+### Inspect, diff, fork & redact
+
+```bash
+# List steps in a recording
+zyg steps run.zip
+
+# Show file-level changes between two steps
+zyg diff run.zip <stepA> <stepB>
+
+# Materialize a step's world into a local directory
+zyg fork run.zip <step> --into ./branch
+
+# Inspect bundle metadata and/or recorded effect log
+zyg inspect run.zip [--meta] [--effects] [--verify-key signing.pub]
+
+# Post-process and redact an existing bundle
+zyg redact run.zip -o clean.zip [--policy .zygote/redact.yaml] \
+  [--compress] [--sign --key signing.key] [--encrypt ...]
+```
+
+### Garbage collection, multi-run archives & MCP
+
+```bash
+# Garbage-collect unreferenced objects from an on-disk store
+zyg gc --store .zygote/store --keep <root-hash-1>,<root-hash-2> \
+  [--grace-period 5m] [--dry-run]
+
+# Combine bundles into a single deduplicated multi-run corpus archive (and split back)
+zyg merge -o corpus.zip run1.zip run2.zip [--force] [--encrypt ...]
+zyg split corpus.zip -o ./out-dir [--run <name>] [--force] [--encrypt ...]
+
+# Serve agent-facing zygote tools over MCP on stdio
+zyg mcp --root .
+```
+
+Run `zyg <command> --help` for full flag details and exit codes.
 
 ## Documentation
 
 | | |
 |---|---|
-| [SRS.md](SRS.md) | Full requirements specification: object model, interfaces, 78 FRs and 38 NFRs, verification plan, risks |
-| [DESIGN.md](DESIGN.md) | Why this project exists, how it is positioned, and what would kill it |
-| [pkg.go.dev](https://pkg.go.dev/github.com/mindfire-test/zygote) | API reference |
+| [spec/v1/SPEC.md](spec/v1/SPEC.md) | Format specification (v1): canonical trees, `trace.json` schema, bundle layout, harness protocol, divergence taxonomy, exit codes |
+| [docs/threat-model.md](docs/threat-model.md) | Security threat model and trust boundaries |
+| [docs/concurrency-design.md](docs/concurrency-design.md) | Multi-actor concurrency and deterministic replay scheduler design |
+| [SECURITY.md](SECURITY.md) | Vulnerability reporting policy |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Local setup, hooks, Makefile targets, and contribution guidelines |
+| [pkg.go.dev](https://pkg.go.dev/github.com/mindfire-test/zygote) | Go API reference |
 
 ## Contributing
 
@@ -314,13 +375,12 @@ compete with each other. A recorder that only works with one vendor is a
 feature; one that replays across all of them is a category.
 
 - Sign off commits with [DCO](https://developercertificate.org/)
-  (`git commit -s`). There is no CLA.
+  (`git commit -s`) and use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). There is no CLA.
 - `go test -race ./...` must stay the whole story. A test that needs a bespoke
   harness is a design smell.
 - New dependencies in the core module need written justification in the PR. The
-  budget is 15 direct modules; we are at 0.
+  budget is 15 direct modules; we are at 7.
 
 ## License
 
-[Apache-2.0](LICENSE) for code. The format specification, once published, is
-CC-BY-4.0.
+[Apache-2.0](LICENSE) for code. The format specification is CC-BY-4.0.

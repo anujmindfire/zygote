@@ -4,6 +4,22 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+  - package-ecosystem: "gomod"
+    directory: "/source/agentos"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "gomod"
+    directory: "/source/daytona"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "gomod"
+    directory: "/source/e2b"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "gomod"
+    directory: "/source/oci"
+    schedule:
+      interval: "weekly"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

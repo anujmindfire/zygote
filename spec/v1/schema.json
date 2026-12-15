@@ -128,17 +128,22 @@
             "type": "string"
           },
           "value": {
-            "type": "string"
+            "type": "string",
+            "description": "Standard Base64-encoded effect payload bytes (omitted when stored via value_ref)"
           },
           "value_ref": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "64-character lowercase hexadecimal BLAKE3 hash referencing the raw payload blob in objects/ when stored out-of-line"
           },
           "value_size": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Uncompressed byte length of the effect payload referenced by value_ref"
           },
           "chunks": {
             "type": "array",
+            "description": "Optional streaming chunk boundaries encoded as positive byte lengths partitioning the decoded effect payload (raw bytes of value or value_ref); their sum must equal the total payload byte length",
             "items": {
               "type": "integer",
               "minimum": 1
