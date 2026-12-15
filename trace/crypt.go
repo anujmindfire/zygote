@@ -168,9 +168,12 @@ func decryptBundle(data []byte, cfg importConfig) ([]byte, error) {
 		}
 		return nil, fmt.Errorf("%w: %v", ErrCorruptEncrypted, err)
 	}
-	plain, err := io.ReadAll(r)
+	plain, err := io.ReadAll(io.LimitReader(r, maxZipTotalBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrCorruptEncrypted, err)
+	}
+	if int64(len(plain)) > maxZipTotalBytes {
+		return nil, ErrBundleTooLarge
 	}
 	if !bytes.HasPrefix(plain, zipMagic) {
 		return nil, fmt.Errorf("%w: payload is not a bundle", ErrCorruptEncrypted)

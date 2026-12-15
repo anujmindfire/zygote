@@ -135,3 +135,48 @@ func TestFidelity_NoExcludeGlobs(t *testing.T) {
 		}
 	}
 }
+
+func TestApply_RefusesSymlinkEscape(t *testing.T) {
+	outside := t.TempDir()
+	dstDir := t.TempDir()
+
+	// Directory symlink inside dstDir pointing outside dstDir.
+	if err := os.Symlink(outside, filepath.Join(dstDir, "escape")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+
+	store := vfs.NewMemStore()
+	w := vfs.NewWorld(store)
+	if err := w.WriteFile("escape/pwned.txt", []byte("evil"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := localdir.New(dstDir).Apply(context.Background(), w); err == nil {
+		t.Fatal("expected Apply to reject symlink directory escape")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "pwned.txt")); !os.IsNotExist(err) {
+		t.Fatalf("symlink escape wrote outside root: stat err = %v", err)
+	}
+
+	// File symlink inside dstDir pointing to an outside file.
+	dstDir2 := t.TempDir()
+	outsideFile := filepath.Join(outside, "victim.txt")
+	if err := os.WriteFile(outsideFile, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(dstDir2, "link.txt")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+
+	w2 := vfs.NewWorld(vfs.NewMemStore())
+	if err := w2.WriteFile("link.txt", []byte("overwritten"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := localdir.New(dstDir2).Apply(context.Background(), w2); err == nil {
+		t.Fatal("expected Apply to reject overwriting symlink file")
+	}
+	got, err := os.ReadFile(outsideFile) //nolint:gosec // test reads file in t.TempDir()
+	if err != nil || string(got) != "original" {
+		t.Fatalf("outside file was modified via symlink: got=%q err=%v", string(got), err)
+	}
+}

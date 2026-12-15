@@ -65,3 +65,10 @@ func (h *ReplayHandler) StepWithParent(actor, name string, parentID *int) (*Step
 		Actual:   hex.EncodeToString(chk.Actual.Root[:]),
 	}, nil
 }
+
+// Close unblocks any actor goroutines waiting in the strict replay scheduler.
+func (h *ReplayHandler) Close() {
+	if h.r != nil && h.r.Replayer() != nil {
+		h.r.Replayer().Close()
+	}
+}

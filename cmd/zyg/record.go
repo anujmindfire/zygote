@@ -155,7 +155,7 @@ func newRecordCmd(app *cliApp) *cobra.Command {
 			return exitCodeErr(runRecord(app, opts))
 		},
 	}
-	cmd.Flags().StringVar(&opts.agent, "agent", "", "Agent command to run")
+	cmd.Flags().StringVar(&opts.agent, "agent", "", "Trusted agent command to run via sh -c")
 	cmd.Flags().StringVar(&opts.dir, "dir", ".", "Directory to record")
 	opts.enc.register(cmd)
 	cmd.Flags().StringVarP(&opts.out, "out", "o", "run.zip", "Output bundle file")

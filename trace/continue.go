@@ -122,9 +122,9 @@ func (c *ContinuationRunner) Step(name string) (Check, error) {
 	if c.live {
 		c.recorder.Step(name)
 		snap := c.recorder.World().Snapshot()
-		n := len(c.recorder.steps) - 1
+		last, _ := c.recorder.LastStep()
 		return Check{
-			N:        n,
+			N:        last.N,
 			Name:     name,
 			Expected: snap,
 			Actual:   snap,

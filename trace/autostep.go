@@ -86,6 +86,8 @@ func (r *RunRecorder) Finish() *Step {
 	if !r.auto {
 		return nil
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	hasLast := len(r.steps) > 0
 	lastEffects, lastRoot := 0, ""
 	if hasLast {
@@ -96,7 +98,7 @@ func (r *RunRecorder) Finish() *Step {
 	if !needsFinal(hasLast, lastEffects, lastRoot, r.journal.Len(), hex.EncodeToString(snap.Root[:])) {
 		return nil
 	}
-	return r.addStep(autoFinalName, "", autoFinalMetadata())
+	return r.addStepWithParentLocked(autoFinalName, "", nil, autoFinalMetadata())
 }
 
 // ReplayEffect replays an effect and, in auto-step mode, verifies the step a tool effect closed.
@@ -116,7 +118,9 @@ func (r *RunReplayer) ReplayEffectChunksWithActor(actor, op, key string) ([]byte
 	if err != nil {
 		return nil, nil, err
 	}
+	r.mu.Lock()
 	r.effects++
+	r.mu.Unlock()
 	if !r.auto || !isAutoTrigger(op) {
 		return val, chunks, nil
 	}

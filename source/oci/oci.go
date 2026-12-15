@@ -15,15 +15,17 @@ import (
 	"os"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/mindfire-test/zygote/source"
 	"github.com/mindfire-test/zygote/vfs"
 )
 
 const (
-	defaultHost  = "unix:///var/run/docker.sock"
-	unixBaseURL  = "http://docker"
-	maxErrorBody = 4096
+	defaultHost        = "unix:///var/run/docker.sock"
+	unixBaseURL        = "http://docker"
+	maxErrorBody       = 4096
+	defaultHTTPTimeout = 5 * time.Minute
 )
 
 // ErrPathEscape indicates traversal.
@@ -138,12 +140,12 @@ func connect(host string) (*http.Client, string, error) {
 				return d.DialContext(ctx, "unix", sock)
 			},
 		}
-		return &http.Client{Transport: transport}, unixBaseURL, nil
+		return &http.Client{Transport: transport, Timeout: defaultHTTPTimeout}, unixBaseURL, nil
 	case "tcp":
 		if u.Host == "" {
 			return nil, "", fmt.Errorf("oci: invalid DOCKER_HOST %q: missing host", host)
 		}
-		return &http.Client{}, "http://" + u.Host, nil
+		return &http.Client{Timeout: defaultHTTPTimeout}, "http://" + u.Host, nil
 	default:
 		return nil, "", fmt.Errorf("oci: unsupported DOCKER_HOST scheme %q", u.Scheme)
 	}

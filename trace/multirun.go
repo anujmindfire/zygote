@@ -115,12 +115,8 @@ func findEntry(zr *zip.Reader, name string) *zip.File {
 }
 
 func readEntry(f *zip.File) ([]byte, error) {
-	rc, err := f.Open()
-	if err != nil {
-		return nil, err
-	}
-	defer rc.Close() //nolint:errcheck // read-only zip entry stream
-	return io.ReadAll(rc)
+	remaining := int64(maxZipEntryBytes)
+	return readEntryLimited(f, &remaining)
 }
 
 func decodeRecording(b []byte) (Recording, error) {
@@ -250,6 +246,9 @@ func isObjectName(hexName string) (vfs.Hash, bool) {
 }
 
 func loadMulti(zr *zip.Reader, indexFile *zip.File) (*Archive, error) {
+	if len(zr.File) > maxZipEntries {
+		return nil, ErrBundleTooLarge
+	}
 	idx, err := parseRunsIndex(indexFile)
 	if err != nil {
 		return nil, err
@@ -259,9 +258,13 @@ func loadMulti(zr *zip.Reader, indexFile *zip.File) (*Archive, error) {
 		manifests[r.Manifest] = r.Name
 	}
 
+	remaining := int64(maxZipTotalBytes)
 	store := vfs.NewMemStore()
 	files := make(map[string]*zip.File, len(zr.File))
 	for _, f := range zr.File {
+		if !isSafeZipPath(f.Name) {
+			return nil, ErrPathTraversal
+		}
 		if _, dup := files[f.Name]; dup {
 			return nil, invalidArchive("duplicate entry %q", f.Name)
 		}
@@ -276,7 +279,7 @@ func loadMulti(zr *zip.Reader, indexFile *zip.File) (*Archive, error) {
 			if !ok {
 				return nil, invalidArchive("object %q is not named by a 64-character lowercase hex hash", f.Name)
 			}
-			data, err := readEntry(f)
+			data, err := readEntryLimited(f, &remaining)
 			if err != nil {
 				return nil, err
 			}
@@ -299,7 +302,7 @@ func loadMulti(zr *zip.Reader, indexFile *zip.File) (*Archive, error) {
 		if !ok {
 			return nil, invalidArchive("run %q: missing %s", r.Name, r.Manifest)
 		}
-		manifest, err := readEntry(f)
+		manifest, err := readEntryLimited(f, &remaining)
 		if err != nil {
 			return nil, err
 		}

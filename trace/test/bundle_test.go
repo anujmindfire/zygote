@@ -953,3 +953,60 @@ func TestImportRejectsMalformedStepRoot(t *testing.T) {
 		t.Fatalf("expected ErrInvalidStepRoot, got %v", err)
 	}
 }
+
+func TestImportAllowsDoubleDotInFilename(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "double_dot.zip")
+	recBytes, err := json.Marshal(trace.Recording{
+		Version:       1,
+		HashAlgorithm: "blake3",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRawZip(t, path, map[string][]byte{
+		"trace.json":     recBytes,
+		"notes/a..b.txt": []byte("legitimate filename with double dots"),
+	})
+
+	if _, err := trace.ImportFile(path, vfs.NewMemStore()); err != nil {
+		t.Fatalf("expected legitimate a..b.txt entry to succeed, got %v", err)
+	}
+
+	// True path traversal segment must still fail.
+	badPath := filepath.Join(t.TempDir(), "traversal.zip")
+	writeRawZip(t, badPath, map[string][]byte{
+		"trace.json":       recBytes,
+		"notes/../bad.txt": []byte("nope"),
+	})
+	if _, err := trace.ImportFile(badPath, vfs.NewMemStore()); !errors.Is(err, trace.ErrPathTraversal) {
+		t.Fatalf("expected ErrPathTraversal, got %v", err)
+	}
+}
+
+func TestRunRecorderConcurrentSafety(t *testing.T) {
+	store := vfs.NewMemStore()
+	rec := trace.Record(store)
+	rec.Step("init")
+
+	done := make(chan struct{})
+	for g := range 4 {
+		go func(id int) {
+			defer func() { done <- struct{}{} }()
+			for i := range 20 {
+				rec.Set("worker", string(rune('a'+id)))
+				rec.StepWithActor("s", string(rune('a'+id)))
+				_, _ = rec.LastStep()
+				if i%5 == 0 {
+					_ = rec.Recording()
+				}
+			}
+		}(g)
+	}
+	for range 4 {
+		<-done
+	}
+	got := rec.Recording()
+	if len(got.Steps) != 81 {
+		t.Fatalf("expected 81 steps (1 init + 80 concurrent), got %d", len(got.Steps))
+	}
+}

@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -186,7 +188,10 @@ func runReplay(app *cliApp, opts replayOptions, bundlePath string) int {
 		}
 	}
 
-	outcome := app.replayBundleWithSubstitution(context.Background(), bundlePath, opts.agent, 0, subst, extraOpts...)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	outcome := app.replayBundleWithSubstitution(ctx, bundlePath, opts.agent, 0, subst, extraOpts...)
 	return app.printReplayOutcome(opts.json, outcome, substOut, substFile)
 }
 
@@ -200,7 +205,7 @@ func newReplayCmd(app *cliApp) *cobra.Command {
 			return exitCodeErr(runReplay(app, opts, args[0]))
 		},
 	}
-	cmd.Flags().StringVar(&opts.agent, "agent", "", "Agent command to run")
+	cmd.Flags().StringVar(&opts.agent, "agent", "", "Trusted agent command to run via sh -c")
 	cmd.Flags().BoolVar(&opts.json, "json", false, "Output machine-readable JSON")
 	cmd.Flags().StringVar(&opts.verifyKey, "verify-key", "", "Public key file to verify bundle signature")
 	cmd.Flags().StringVar(&opts.substitute, "substitute", "", "Substitute an effect value: <seq>=<file>")

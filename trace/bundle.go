@@ -19,6 +19,12 @@ import (
 	"lukechampine.com/blake3"
 )
 
+const (
+	maxZipEntries    = 500_000
+	maxZipEntryBytes = 64 << 20 // 64 MiB per zip entry
+	maxZipTotalBytes = 1 << 30  // 1 GiB total uncompressed bytes per archive
+)
+
 var (
 	// ErrHashMismatch indicates mismatch.
 	ErrHashMismatch = errors.New("corrupt bundle: object content does not match its hash filename")
@@ -32,6 +38,8 @@ var (
 	ErrInvalidObjectName = errors.New("corrupt bundle: invalid object entry name")
 	// ErrInvalidStepRoot indicates a step whose root hash is empty or malformed.
 	ErrInvalidStepRoot = errors.New("corrupt bundle: malformed step root hash")
+	// ErrBundleTooLarge indicates a bundle exceeds safe entry count or uncompressed size limits.
+	ErrBundleTooLarge = errors.New("corrupt bundle: archive exceeds safety limits")
 )
 
 // ExportOptions specifies configuration options for exporting a bundle.
@@ -236,7 +244,55 @@ func decodeStepRoot(root string) (vfs.Hash, error) {
 	return h, nil
 }
 
+// isSafeZipPath validates a zip entry name by path segments rather than substrings,
+// allowing legitimate names like "notes/a..b.txt" while rejecting "..", ".", empty segments,
+// leading slashes, and backslashes.
+func isSafeZipPath(name string) bool {
+	if name == "" || strings.HasPrefix(name, "/") || strings.ContainsRune(name, '\\') {
+		return false
+	}
+	trimmed := strings.TrimSuffix(name, "/")
+	if trimmed == "" {
+		return false
+	}
+	for _, seg := range strings.Split(trimmed, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func readEntryLimited(f *zip.File, remaining *int64) ([]byte, error) {
+	limit := int64(maxZipEntryBytes)
+	if *remaining < limit {
+		limit = *remaining
+	}
+	if limit < 0 || f.UncompressedSize64 > uint64(limit) {
+		return nil, ErrBundleTooLarge
+	}
+	rc, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close() //nolint:errcheck // read-only zip entry stream
+
+	data, err := io.ReadAll(io.LimitReader(rc, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, ErrBundleTooLarge
+	}
+	*remaining -= int64(len(data))
+	return data, nil
+}
+
 func importZip(r *zip.Reader, store vfs.Store, pubKey []byte) (Bundle, error) {
+	if len(r.File) > maxZipEntries {
+		return Bundle{}, ErrBundleTooLarge
+	}
+
 	type objectEntry struct {
 		file *zip.File
 		hash vfs.Hash
@@ -246,11 +302,12 @@ func importZip(r *zip.Reader, store vfs.Store, pubKey []byte) (Bundle, error) {
 	var signature []byte
 	var hasManifest bool
 	var objectFiles []objectEntry
+	remaining := int64(maxZipTotalBytes)
 	seen := make(map[string]struct{}, len(r.File))
 
 	// Pass 1: validate entry names/paths and read manifest + signature without mutating store.
 	for _, f := range r.File {
-		if strings.Contains(f.Name, "..") || strings.HasPrefix(f.Name, "/") || strings.HasPrefix(f.Name, "\\") {
+		if !isSafeZipPath(f.Name) {
 			return Bundle{}, ErrPathTraversal
 		}
 		if _, dup := seen[f.Name]; dup {
@@ -260,20 +317,17 @@ func importZip(r *zip.Reader, store vfs.Store, pubKey []byte) (Bundle, error) {
 
 		switch {
 		case f.Name == "signature":
-			sigBytes, err := readEntry(f)
+			sigBytes, err := readEntryLimited(f, &remaining)
 			if err != nil {
 				return Bundle{}, err
 			}
 			signature = sigBytes
 		case f.Name == "trace.json":
-			rc, err := f.Open()
+			manifestBytes, err := readEntryLimited(f, &remaining)
 			if err != nil {
 				return Bundle{}, err
 			}
-			dec := json.NewDecoder(rc)
-			err = dec.Decode(&rec)
-			_ = rc.Close()
-			if err != nil {
+			if err := json.NewDecoder(bytes.NewReader(manifestBytes)).Decode(&rec); err != nil {
 				return Bundle{}, err
 			}
 			if rec.Version != 1 {
@@ -311,7 +365,7 @@ func importZip(r *zip.Reader, store vfs.Store, pubKey []byte) (Bundle, error) {
 
 	// Pass 2: verify each object's BLAKE3 digest and store it (FR-4.3).
 	for _, obj := range objectFiles {
-		raw, err := readEntry(obj.file)
+		raw, err := readEntryLimited(obj.file, &remaining)
 		if err != nil {
 			return Bundle{}, err
 		}

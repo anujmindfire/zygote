@@ -152,7 +152,7 @@ A complete example is in [examples/github-action/zyg-verify.yml](examples/github
 | Input | Default | |
 |---|---|---|
 | `corpus` | required | Directory of committed `*.zip` recordings |
-| `agent` | required | Command that starts your agent |
+| `agent` | required | **Trusted input only:** shell command (executed via `sh -c`) that starts your agent |
 | `zyg-version` | `source` | `source` builds zyg from the action's checkout; or a release tag such as `v0.3.0` (downloaded and checked against `checksums.txt`) |
 | `passphrase`, `identity` | | Secrets for encrypted bundles; masked, written to a mode 600 file and passed as `ZYG_PASSPHRASE_FILE` / `ZYG_IDENTITY_FILE` |
 | `approvals` | `<corpus>/.zygote/approvals.yaml` | Approvals file |
@@ -167,7 +167,7 @@ which later pushes update instead of duplicating. Posting needs `pull-requests: 
 read-only token, so no comment is posted there (and a 403 never fails the job); the result is in the job summary.
 The job fails with `zyg verify`'s exit code; approved divergences do not fail it. Linux and macOS runners only.
 
-**Warning:** do not trigger this action with `pull_request_target` on untrusted PR code: it runs the PR's agent with your repository secrets. Use `pull_request` only.
+**Warning:** `--agent` executes via `sh -c` and is **trusted input only** — never pass untrusted user input or PR-controlled strings to `--agent`, and do not trigger this action with `pull_request_target` on untrusted PR code (use `pull_request` only).
 
 ## How it works
 

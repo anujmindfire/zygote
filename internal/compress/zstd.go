@@ -8,6 +8,9 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
+// MaxDecompressedSize bounds the maximum decoded payload size of a single zstd object (64 MiB).
+const MaxDecompressedSize = 64 << 20
+
 // ZstdMagic is the 4-byte magic header identifying a standard Zstandard frame (0xFD2FB528 little-endian).
 var ZstdMagic = []byte{0x28, 0xb5, 0x2f, 0xfd}
 
@@ -28,7 +31,11 @@ var (
 	}
 	decoderPool = sync.Pool{
 		New: func() any {
-			dec, err := zstd.NewReader(nil)
+			dec, err := zstd.NewReader(
+				nil,
+				zstd.WithDecoderMaxMemory(MaxDecompressedSize),
+				zstd.WithDecoderMaxWindow(MaxDecompressedSize),
+			)
 			if err != nil {
 				panic(err)
 			}
@@ -44,7 +51,7 @@ func Compress(src []byte) []byte {
 	return enc.EncodeAll(src, make([]byte, 0, len(src)))
 }
 
-// Decompress decompresses a Zstandard-compressed payload.
+// Decompress decompresses a Zstandard-compressed payload up to MaxDecompressedSize bytes.
 func Decompress(src []byte) ([]byte, error) {
 	dec := decoderPool.Get().(*zstd.Decoder)
 	defer decoderPool.Put(dec)

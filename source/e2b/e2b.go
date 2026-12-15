@@ -14,17 +14,19 @@ import (
 	"os"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/mindfire-test/zygote/source"
 	"github.com/mindfire-test/zygote/vfs"
 )
 
 const (
-	defaultAPIURL     = "https://api.e2b.app"
-	defaultSandboxURL = "https://sandbox.e2b.app"
-	envdPort          = "49983"
-	errBodyLimit      = 4096
-	defaultFileMode   = 0o644
+	defaultAPIURL      = "https://api.e2b.app"
+	defaultSandboxURL  = "https://sandbox.e2b.app"
+	envdPort           = "49983"
+	defaultHTTPTimeout = 5 * time.Minute
+	errBodyLimit       = 4096
+	defaultFileMode    = 0o644
 )
 
 const (
@@ -106,7 +108,7 @@ func New(ctx context.Context, sandboxID, root string, opts ...Option) (*Adapter,
 		ExcludeGlobs: []string{".git", "node_modules", "__pycache__", "build", "dist"},
 		APIURL:       defaultAPIURL,
 		SandboxURL:   defaultSandboxURL,
-		Client:       &http.Client{},
+		Client:       &http.Client{Timeout: defaultHTTPTimeout},
 		sandboxID:    sandboxID,
 	}
 	for _, opt := range opts {

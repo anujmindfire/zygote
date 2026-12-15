@@ -5,8 +5,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mindfire-test/zygote/harness"
+	"github.com/mindfire-test/zygote/trace"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 type mockHandler struct {
@@ -145,5 +148,46 @@ func TestServerActorPrecedence(t *testing.T) {
 	}
 	if h.lastStepActor != "primary-step" {
 		t.Errorf("step actor = %q, want %q", h.lastStepActor, "primary-step")
+	}
+}
+
+func TestServerStrictSchedulerNoDeadlock(t *testing.T) {
+	// Recorded schedule: actor-A first, actor-B second.
+	store := vfs.NewMemStore()
+	rec := trace.Record(store)
+	rec.Step("init")
+	if _, err := rec.Recorder().RecordWithActor("actor-A", "model", "qA", func() ([]byte, error) {
+		return []byte("resA"), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rec.Recorder().RecordWithActor("actor-B", "tool", "qB", func() ([]byte, error) {
+		return []byte("resB"), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec.Step("done")
+
+	bundle := trace.Bundle{Recording: rec.Recording(), Store: store}
+	replayer, err := trace.Replay(store, &bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayer.Replayer().SetTimeout(2 * time.Second)
+
+	// Send actor-B BEFORE actor-A over stdio; a serial server would deadlock waiting
+	// on actor-B and never read actor-A. Per-actor queues must complete cleanly.
+	input := `{"jsonrpc":"2.0","method":"effect","params":{"op":"tool","key":"qB","actor":"actor-B"},"id":1}
+{"jsonrpc":"2.0","method":"effect","params":{"op":"model","key":"qA","actor":"actor-A"},"id":2}
+`
+	var out bytes.Buffer
+	srv := harness.NewServer(strings.NewReader(input), &out, harness.NewReplayHandler(replayer))
+	if err := srv.Serve(); err != nil {
+		t.Fatalf("Serve failed (deadlock or divergence): %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 responses, got %d: %v", len(lines), lines)
 	}
 }

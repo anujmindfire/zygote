@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 
 	"github.com/mindfire-test/zygote/harness"
 	"github.com/mindfire-test/zygote/internal/redact"
@@ -52,7 +55,9 @@ func runReplayContinueLive(app *cliApp, opts replayOptions, bundlePath string, e
 		return fail(2, err.Error())
 	}
 
-	runCtx, cancel := context.WithCancel(context.Background())
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	runCtx, cancel := context.WithCancel(sigCtx)
 	defer cancel()
 
 	cmd, stdoutPipe, stdinPipe, stage, err := startAgentProcess(runCtx, opts.agent, "", app.stderr)
@@ -65,7 +70,8 @@ func runReplayContinueLive(app *cliApp, opts replayOptions, bundlePath string, e
 
 	srv := harness.NewServer(stdoutPipe, stdinPipe, harness.NewContinueHandler(cont))
 	srvErr := srv.Serve()
-	if srvErr != nil {
+	_ = stdinPipe.Close()
+	if srvErr != nil || runCtx.Err() != nil {
 		cancel()
 	}
 	cmdErr := cmd.Wait()

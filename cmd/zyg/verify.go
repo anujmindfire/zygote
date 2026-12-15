@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/mindfire-test/zygote/trace"
@@ -238,7 +240,7 @@ func earlyFail(app *cliApp, opts verifyOptions, msg string) int {
 
 // archiveCorpus opens a corpus given as one file: a multi-run archive (one recording per run, named by run)
 // or a single-run bundle (one recording named by its file name). An unreadable file is one invalid recording.
-func (app *cliApp) archiveCorpus(path, agentCmd string, timeout time.Duration, extra ...trace.ImportOption) ([]string, func(string) replayOutcome) {
+func (app *cliApp) archiveCorpus(ctx context.Context, path, agentCmd string, timeout time.Duration, extra ...trace.ImportOption) ([]string, func(string) replayOutcome) {
 	base := filepath.Base(path)
 	a, err := app.openArchive(path, extra...)
 	if err != nil {
@@ -253,11 +255,14 @@ func (app *cliApp) archiveCorpus(path, agentCmd string, timeout time.Duration, e
 		if !a.Multi() {
 			name = ""
 		}
-		return app.replayRun(context.Background(), a, name, agentCmd, timeout)
+		return app.replayRun(ctx, a, name, agentCmd, timeout)
 	}
 }
 
 func runVerify(app *cliApp, opts verifyOptions) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	if opts.agent == "" {
 		app.errorln("Error: --agent is required")
 		return earlyFail(app, opts, "--agent is required")
@@ -296,14 +301,14 @@ func runVerify(app *cliApp, opts verifyOptions) int {
 	var names []string
 	var replay func(name string) replayOutcome
 	if fileCorpus {
-		names, replay = app.archiveCorpus(opts.corpus, opts.agent, opts.timeout, extraOpts...)
+		names, replay = app.archiveCorpus(ctx, opts.corpus, opts.agent, opts.timeout, extraOpts...)
 	} else {
 		if names, err = listCorpus(opts.corpus); err != nil {
 			app.errorf("Error reading corpus: %v\n", err)
 			return earlyFail(app, opts, fmt.Sprintf("reading corpus: %v", err))
 		}
 		replay = func(name string) replayOutcome {
-			return app.replayBundle(context.Background(), filepath.Join(opts.corpus, name), opts.agent, opts.timeout, extraOpts...)
+			return app.replayBundle(ctx, filepath.Join(opts.corpus, name), opts.agent, opts.timeout, extraOpts...)
 		}
 	}
 	var unknown []string
@@ -419,7 +424,7 @@ Exit codes, with precedence for mixed results (highest wins):
 	}
 
 	cmd.Flags().StringVar(&opts.corpus, "corpus", "", "Directory of *.zip bundles, a single-run bundle, or a merged multi-run archive to replay")
-	cmd.Flags().StringVar(&opts.agent, "agent", "", "Agent command to run")
+	cmd.Flags().StringVar(&opts.agent, "agent", "", "Trusted agent command to run via sh -c")
 	cmd.Flags().BoolVar(&opts.json, "json", false, "Output machine-readable JSON")
 	cmd.Flags().DurationVar(&opts.timeout, "timeout", 5*time.Minute, "Per-recording time limit; a timeout is reported as an error")
 	cmd.Flags().StringVar(&opts.approvals, "approvals", "", "Approvals file (default <corpus>/.zygote/approvals.yaml, or <dir of corpus file>/.zygote/approvals.yaml)")

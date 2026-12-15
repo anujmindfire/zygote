@@ -61,6 +61,7 @@ func recordedStepName(steps []trace.Step, n int) string {
 
 func startAgentProcess(ctx context.Context, agentCmd, dir string, stderr io.Writer) (*exec.Cmd, io.ReadCloser, io.WriteCloser, replayStage, error) {
 	cmd := exec.CommandContext(ctx, "sh", "-c", agentCmd) //nolint:gosec // user-specified agent command is intentionally executed via shell
+	configureAgentProcess(cmd)
 	cmd.Env = agentEnv()
 	if dir != "" {
 		cmd.Dir = dir
@@ -105,7 +106,7 @@ func agentEndedNormally(waitErr error, killed bool) bool {
 		return false
 	}
 	var exitErr *exec.ExitError
-	return errors.Is(waitErr, context.Canceled) || errors.As(waitErr, &exitErr)
+	return errors.Is(waitErr, context.Canceled) || errors.Is(waitErr, exec.ErrWaitDelay) || errors.As(waitErr, &exitErr)
 }
 
 func (app *cliApp) replayBundle(ctx context.Context, path, agentCmd string, timeout time.Duration, extra ...trace.ImportOption) replayOutcome {
@@ -153,16 +154,19 @@ func (app *cliApp) replayWith(ctx context.Context, load func(vfs.Store) (trace.B
 	go func() { serveDone <- srv.Serve() }()
 
 	var srvErr error
+	serveFinished := false
 	select {
 	case srvErr = <-serveDone:
+		serveFinished = true
 	case <-runCtx.Done():
-		_ = stdoutPipe.Close()
 	}
+
+	// Always close stdin first so the agent observes EOF cleanly before waiting/killing.
+	_ = stdinPipe.Close()
 
 	var waitErr error
 	killed := false
-	if srvErr == nil && runCtx.Err() == nil {
-		_ = stdinPipe.Close()
+	if serveFinished && srvErr == nil && runCtx.Err() == nil {
 		waitCh := make(chan error, 1)
 		go func() { waitCh <- cmd.Wait() }()
 		select {
@@ -176,6 +180,11 @@ func (app *cliApp) replayWith(ctx context.Context, load func(vfs.Store) (trace.B
 		killed = true
 		cancel()
 		waitErr = cmd.Wait()
+	}
+
+	if !serveFinished {
+		_ = stdoutPipe.Close()
+		<-serveDone
 	}
 
 	if err := base.Err(); err != nil {

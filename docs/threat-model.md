@@ -34,10 +34,10 @@ An attacker crafts a malicious `run.zip` to compromise a developer's machine or 
 
 **Defenses:**
 
-- **No Code Execution from Bundles (NFR-4.4):** A bundle is inert data (`trace.json` + content-addressed objects). Replay only executes the user-supplied `--agent` binary.
-- **Strict Path Validation & Zip-Slip Protection (FR-1.7, FR-7.5, NFR-4.1, NFR-4.3):** Absolute paths, `..`, `.`, and doubled separators are rejected in VFS, adapters, and zip extraction. Symlinks and non-regular files are never followed (FR-1.10).
-- **Cryptographic Integrity on Import (FR-4.3, FR-4.4, NFR-3.2, NFR-3.3):** Every object in `objects/` is hashed with BLAKE3 and verified against its filename; every step root and CAS effect reference (`value_ref`) is verified reachable before import succeeds.
-- **Optional Detached Ed25519 Signatures (FR-4.8):** Verifies bundle provenance and tamper-resistance against a trusted public key.
+- **No Code Execution from Bundles (NFR-4.4):** A bundle is inert data (`trace.json` + content-addressed objects). Replay only executes the user-supplied `--agent` command.
+- **Strict Path Validation, Zip-Slip & Symlink Confinement (FR-1.7, FR-7.5, NFR-4.1, NFR-4.3):** Path segments are validated against absolute paths, `..`, `.`, and empty segments in VFS, adapters, and zip extraction. `localdir.Apply` uses `os.Root` to confine all writes and refuse symlink escapes; symlinks and non-regular files are never followed (FR-1.10).
+- **Archive & Decompression Bomb Caps:** Bundle import caps entry count, per-entry uncompressed size (64 MiB), total uncompressed size (1 GiB), and Zstandard decoder memory (`WithDecoderMaxMemory`).
+- **Cryptographic Integrity & Signature-First Verification (FR-4.3, FR-4.4, FR-4.8, NFR-3.2, NFR-3.3):** Detached Ed25519 signatures are verified before any objects are written to the store. Every object in `objects/` must use a 64-char lowercase hex BLAKE3 filename matching its content; every step root and CAS effect reference (`value_ref`) is verified reachable before import succeeds.
 - **Atomic Writes (NFR-3.1):** On-disk CAS objects and rewritten approval/bundle files use write-temp-and-rename so interrupted writes never corrupt existing data.
 
 ### 2.3 Tertiary Threats: CI & Adapter Boundaries
@@ -49,7 +49,7 @@ An attacker crafts a malicious `run.zip` to compromise a developer's machine or 
 
 ## 3. Explicitly Out of Scope for v1
 
-- **Compromised `--agent` binary:** Zygote treats the user's agent process as trusted to execute locally (sandboxing the agent process itself is the responsibility of the OS/container/sandbox runtime).
+- **Untrusted `--agent` command or compromised agent binary:** `--agent` is executed through `sh -c` and **must be treated as trusted input only** (never pass untrusted user input or untrusted PR-controlled strings to `--agent`). Sandboxing the agent process itself is the responsibility of the OS/container/sandbox runtime.
 - **Confidentiality of unencrypted bundles:** Anyone holding an unencrypted `run.zip` can read its non-redacted contents via `unzip`. Use `--encrypt` (FR-9.6) or `zyg redact` (FR-9.4) before sharing sensitive runs.
 
 ---
