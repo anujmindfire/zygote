@@ -287,10 +287,19 @@ func (r *Replayer) SetStep(step int) {
 // If the effect had streaming chunks (FR-2.8) or a CAS value_ref (FR-2.9), they are cleared.
 // Returns an error if the sequence number is not found.
 func (r *Replayer) Substitute(seq int, val []byte) error {
+	if seq < 0 {
+		return fmt.Errorf("invalid effect sequence %d", seq)
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	valCopy := append([]byte(nil), val...)
+	var valCopy []byte
+	if val == nil {
+		valCopy = []byte{}
+	} else {
+		valCopy = append([]byte(nil), val...)
+	}
 
 	found := false
 	for i := range r.entries {
@@ -304,7 +313,7 @@ func (r *Replayer) Substitute(seq int, val []byte) error {
 		}
 	}
 	if !found {
-		return fmt.Errorf("effect sequence %d not found in journal", seq)
+		return fmt.Errorf("effect sequence %d not found in recording", seq)
 	}
 
 	for actor, stream := range r.actorStreams {

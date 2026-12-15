@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
@@ -416,5 +417,23 @@ func TestUnit_VersionAndReplayJSONErrors(t *testing.T) {
 		if err := json.Unmarshal(outBuf.Bytes(), &m); err != nil || m["status"] != "error" || m["message"] == "" {
 			t.Fatalf("%s: expected JSON error, got stdout=%q stderr=%q (err=%v)", tc.name, outBuf.String(), errBuf.String(), err)
 		}
+	}
+}
+
+func TestUnit_VerifyRejectsEmptyZip(t *testing.T) {
+	dir := t.TempDir()
+	emptyZip := filepath.Join(dir, "empty.zip")
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip writer: %v", err)
+	}
+	if err := os.WriteFile(emptyZip, buf.Bytes(), 0o600); err != nil {
+		t.Fatalf("write empty zip: %v", err)
+	}
+
+	code, _, stderr := execCLI("verify", emptyZip)
+	if code != 2 {
+		t.Fatalf("zyg verify empty.zip: code=%d, want 2 (stderr=%q)", code, stderr)
 	}
 }

@@ -38,6 +38,10 @@ jobs:
           skip-pkg-cache: false
       - name: Run pre-commit hooks
         uses: pre-commit/action@v3.0.1
+      - name: Verify go.mod and go.sum are tidy
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
       - name: Run Makefile Check
         run: make check
       - name: Enforce coverage threshold

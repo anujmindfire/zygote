@@ -254,35 +254,6 @@ func ReplayWithSubstitution(store vfs.Store, bundle *Bundle, subst *Substitution
 		return nil, errors.New("bundle has no steps")
 	}
 
-	effects := bundle.Recording.Effects
-	if subst != nil {
-		if subst.Seq < 0 {
-			return nil, fmt.Errorf("invalid effect sequence %d", subst.Seq)
-		}
-		cloned := make([]journal.Entry, len(effects))
-		found := false
-		for i, e := range effects {
-			e.Value = append([]byte(nil), e.Value...)
-			e.Chunks = append([]int(nil), e.Chunks...)
-			if e.Seq == subst.Seq {
-				if subst.Value == nil {
-					e.Value = []byte{}
-				} else {
-					e.Value = append([]byte(nil), subst.Value...)
-				}
-				e.ValueRef = ""
-				e.ValueSize = 0
-				e.Chunks = nil
-				found = true
-			}
-			cloned[i] = e
-		}
-		if !found {
-			return nil, fmt.Errorf("effect sequence %d not found in recording", subst.Seq)
-		}
-		effects = cloned
-	}
-
 	// Initialize the world at the first step
 	rootHex := allSteps[0].Root
 	hBytes, err := hex.DecodeString(rootHex)
@@ -298,10 +269,17 @@ func ReplayWithSubstitution(store vfs.Store, bundle *Bundle, subst *Substitution
 		return effectValue(store, e)
 	})
 
+	replayer := journal.NewReplayer(bundle.Recording.Effects, resolver)
+	if subst != nil {
+		if err := replayer.Substitute(subst.Seq, subst.Value); err != nil {
+			return nil, err
+		}
+	}
+
 	r := &RunReplayer{
 		store:    store,
 		bundle:   bundle,
-		replayer: journal.NewReplayer(effects, resolver),
+		replayer: replayer,
 		world:    world,
 		allSteps: allSteps,
 		stepIdx:  1, // We start checking from step 1 (step 0 is the init state)
