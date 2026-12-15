@@ -42,6 +42,15 @@ func TestIsCompressed_NonZstd(t *testing.T) {
 	}
 }
 
+func TestDecompress_RejectsBomb(t *testing.T) {
+	// 65 MiB of zeros compresses to a few kilobytes but exceeds MaxDecompressedSize (64 MiB).
+	oversized := make([]byte, compress.MaxDecompressedSize+1024)
+	compressed := compress.Compress(oversized)
+	if _, err := compress.Decompress(compressed); err == nil {
+		t.Fatalf("expected Decompress to reject payload exceeding MaxDecompressedSize (%d)", compress.MaxDecompressedSize)
+	}
+}
+
 func BenchmarkCompress(b *testing.B) {
 	data := make([]byte, 64*1024) // 64KB representative blob
 	_, _ = rand.Read(data)

@@ -98,23 +98,25 @@ func (app *cliApp) printReplayOutcome(asJSON bool, o replayOutcome, substOut *su
 		return 1
 	}
 
-	format, jsonOK := "Error: %v\n", false
+	format := "Error: %v\n"
 	switch o.Stage {
 	case stageImport:
-		format, jsonOK = "Error importing bundle: %v\n", true
+		format = "Error importing bundle: %v\n"
 	case stageInit:
-		format, jsonOK = "Error initializing replay: %v\n", true
+		format = "Error initializing replay: %v\n"
 	case stagePipe:
 		format = "Error %v\n"
 	case stageStart:
 		format = "Error starting agent: %v\n"
 	case stageHarness:
-		format, jsonOK = "Harness protocol error: %v\n", true
+		format = "Harness protocol error: %v\n"
 	case stageAgent:
-		format, jsonOK = "Agent exited with error: %v\n", true
+		format = "Agent exited with error: %v\n"
+	case stageTimeout:
+		format = "Replay timed out: %v\n"
 	}
-	if asJSON && jsonOK {
-		app.printf(`{"status":"error","message":%q}`+"\n", o.Err.Error())
+	if asJSON {
+		app.printf(`{"status":"error","message":%q}`+"\n", o.errMessage())
 	} else {
 		app.errorf(format, o.Err)
 	}
@@ -154,8 +156,7 @@ func parseSubstitutionFlag(raw string) (*trace.Substitution, *substitutionOutput
 
 func runReplay(app *cliApp, opts replayOptions, bundlePath string) int {
 	if opts.agent == "" {
-		app.errorln("Error: --agent is required")
-		return 3
+		return app.writeReplayError(opts.json, 3, "Error", "--agent is required")
 	}
 
 	var extraOpts []trace.ImportOption

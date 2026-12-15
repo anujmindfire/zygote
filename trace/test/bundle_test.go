@@ -1010,3 +1010,84 @@ func TestRunRecorderConcurrentSafety(t *testing.T) {
 		t.Fatalf("expected 81 steps (1 init + 80 concurrent), got %d", len(got.Steps))
 	}
 }
+
+func TestImportRejectsZipBomb(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bomb.zip")
+	f, err := os.Create(path) //nolint:gosec // test writes synthetic zip bomb in t.TempDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	recBytes, err := json.Marshal(trace.Recording{Version: 1, HashAlgorithm: "blake3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mw, err := zw.Create("trace.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mw.Write(recBytes); err != nil {
+		t.Fatal(err)
+	}
+
+	// Write a 65 MiB zero-filled entry compressed with Deflate (~65 KB on disk) to trigger maxZipEntryBytes.
+	bw, err := zw.Create("objects/" + strings.Repeat("a", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := make([]byte, 1<<20)
+	for range 65 {
+		if _, err := bw.Write(chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = trace.ImportFile(path, vfs.NewMemStore())
+	if !errors.Is(err, trace.ErrBundleTooLarge) {
+		t.Fatalf("expected ErrBundleTooLarge on zip bomb, got %v", err)
+	}
+}
+
+func TestReplayCompletenessNegative(t *testing.T) {
+	store := vfs.NewMemStore()
+	rec := trace.Record(store)
+	rec.Step("init")
+	if _, _, err := rec.RecordEffect("model", "p1", func() ([]byte, error) {
+		return []byte("r1"), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec.Step("step-1")
+	if _, _, err := rec.RecordEffect("model", "p2", func() ([]byte, error) {
+		return []byte("r2"), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec.Step("step-2")
+
+	bundle := trace.Bundle{Recording: rec.Recording(), Store: store}
+	replayer, err := trace.Replay(store, &bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Agent replays only step 1 and exits early without step 2.
+	if _, err := replayer.ReplayEffect("model", "p1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := replayer.Step("step-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	var divErr *journal.DivergenceError
+	err = replayer.CheckComplete()
+	if !errors.As(err, &divErr) || divErr.Class != journal.ClassStepMismatch {
+		t.Fatalf("expected ClassStepMismatch from CheckComplete on truncated replay, got %v", err)
+	}
+}

@@ -3,7 +3,6 @@ package compress
 
 import (
 	"bytes"
-	"sync"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -19,41 +18,35 @@ func IsCompressed(data []byte) bool {
 	return len(data) >= 4 && bytes.Equal(data[:4], ZstdMagic)
 }
 
+// Both EncodeAll and DecodeAll on klauspost/compress/zstd are safe for concurrent use,
+// so sharing one encoder and one decoder avoids pooling unclosed background decoder goroutines.
 var (
-	encoderPool = sync.Pool{
-		New: func() any {
-			enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
-			if err != nil {
-				panic(err)
-			}
-			return enc
-		},
-	}
-	decoderPool = sync.Pool{
-		New: func() any {
-			dec, err := zstd.NewReader(
-				nil,
-				zstd.WithDecoderMaxMemory(MaxDecompressedSize),
-				zstd.WithDecoderMaxWindow(MaxDecompressedSize),
-			)
-			if err != nil {
-				panic(err)
-			}
-			return dec
-		},
-	}
+	sharedEncoder = func() *zstd.Encoder {
+		enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
+		if err != nil {
+			panic(err)
+		}
+		return enc
+	}()
+	sharedDecoder = func() *zstd.Decoder {
+		dec, err := zstd.NewReader(
+			nil,
+			zstd.WithDecoderMaxMemory(MaxDecompressedSize),
+			zstd.WithDecoderMaxWindow(MaxDecompressedSize),
+		)
+		if err != nil {
+			panic(err)
+		}
+		return dec
+	}()
 )
 
 // Compress compresses src using Zstandard.
 func Compress(src []byte) []byte {
-	enc := encoderPool.Get().(*zstd.Encoder)
-	defer encoderPool.Put(enc)
-	return enc.EncodeAll(src, make([]byte, 0, len(src)))
+	return sharedEncoder.EncodeAll(src, make([]byte, 0, len(src)))
 }
 
 // Decompress decompresses a Zstandard-compressed payload up to MaxDecompressedSize bytes.
 func Decompress(src []byte) ([]byte, error) {
-	dec := decoderPool.Get().(*zstd.Decoder)
-	defer decoderPool.Put(dec)
-	return dec.DecodeAll(src, nil)
+	return sharedDecoder.DecodeAll(src, nil)
 }

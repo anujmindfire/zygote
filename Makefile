@@ -1,4 +1,7 @@
-.PHONY: all build fmt test test-unit test-e2e lint vuln hooks clean check bench
+.PHONY: all build fmt test test-unit test-e2e coverage lint vuln hooks clean check bench
+
+MIN_COVERAGE ?= 70
+COVER_PKGS := ./cmd/zyg,./harness,./internal/compress,./internal/redact,./journal,./mcp,./source/localdir,./trace,./vfs
 
 all: check build
 
@@ -27,9 +30,22 @@ test-e2e:
 	@echo "==> Running CLI, client & conformance integration tests..."
 	@go test -v -race ./cmd/zyg/test/... ./clients/test/... ./spec/conformance/...
 
+coverage:
+	@echo "==> Checking aggregate statement coverage (threshold: $(MIN_COVERAGE)%)..."
+	@go test -coverprofile=coverage.out -coverpkg=$(COVER_PKGS) ./cmd/zyg ./harness/... ./internal/... ./journal/... ./mcp/... ./source/localdir/... ./trace/... ./vfs/...
+	@total=$$(go tool cover -func=coverage.out | awk '/^total:/ {gsub(/%/, "", $$3); print $$3}'); \
+	rm -f coverage.out; \
+	echo "Total statement coverage: $${total}% (minimum: $(MIN_COVERAGE)%)"; \
+	awk -v cov="$$total" -v min="$(MIN_COVERAGE)" 'BEGIN { if (cov + 0 < min + 0) { exit 1 } }'
+
 lint:
-	@echo "==> Running golangci-lint..."
+	@echo "==> Running go vet & golangci-lint (root + adapter modules)..."
+	@go vet ./...
 	@golangci-lint run 2>/dev/null || golangci-lint run --no-config --exclude-use-default=false -E govet,errcheck,staticcheck,ineffassign,gosec,gocritic,revive,bodyclose,noctx,dupl,unparam
+	@for d in source/agentos source/e2b source/daytona source/oci; do \
+		echo "==> Vetting & linting $$d..."; \
+		(cd "$$d" && go vet . && (golangci-lint run 2>/dev/null || golangci-lint run --no-config --exclude-use-default=false -E govet,errcheck,staticcheck,ineffassign,gosec,gocritic,revive,bodyclose,noctx,dupl,unparam)) || exit 1; \
+	done
 
 vuln:
 	@echo "==> Running govulncheck..."
@@ -45,7 +61,7 @@ bench:
 
 clean:
 	@echo "==> Cleaning..."
-	@rm -rf bin/
+	@rm -rf bin/ coverage.out
 	@go clean
 
 conformance:

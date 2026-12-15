@@ -47,10 +47,22 @@ func exitCodeErr(code int) error {
 	return &exitError{code: code}
 }
 
+// Build metadata injected via GoReleaser ldflags.
+var (
+	version = "dev"
+	commit  = "none"
+	date    = "unknown"
+)
+
+func formatVersion() string {
+	return fmt.Sprintf("%s (commit %s, built %s)", version, commit, date)
+}
+
 func newRootCmd(app *cliApp) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:           "zyg",
 		Short:         "zygote — a flight recorder for AI agent runs",
+		Version:       formatVersion(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRun: func(cmd *cobra.Command, _ []string) {

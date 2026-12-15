@@ -277,15 +277,22 @@ func readEntryLimited(f *zip.File, remaining *int64) ([]byte, error) {
 	}
 	defer rc.Close() //nolint:errcheck // read-only zip entry stream
 
-	data, err := io.ReadAll(io.LimitReader(rc, limit+1))
+	// Pre-size buffer from header hint (capped at 1 MiB so forged headers cannot pre-allocate huge buffers).
+	const maxInitialCap = 1 << 20
+	initCap := int(min(f.UncompressedSize64, maxInitialCap)) //nolint:gosec // bounded to maxInitialCap (1 MiB)
+	var buf bytes.Buffer
+	if initCap > 0 {
+		buf.Grow(initCap)
+	}
+	n, err := io.Copy(&buf, io.LimitReader(rc, limit+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(data)) > limit {
+	if n > limit {
 		return nil, ErrBundleTooLarge
 	}
-	*remaining -= int64(len(data))
-	return data, nil
+	*remaining -= n
+	return buf.Bytes(), nil
 }
 
 func importZip(r *zip.Reader, store vfs.Store, pubKey []byte) (Bundle, error) {

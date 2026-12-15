@@ -373,3 +373,48 @@ func TestUnit_RecordedStepNameNested(t *testing.T) {
 		t.Fatalf("recordedStepName(0) = %q, want empty", got)
 	}
 }
+
+func TestUnit_VersionAndReplayJSONErrors(t *testing.T) {
+	code, out, errOut := execCLI("--version")
+	if code != 0 || !strings.Contains(out, "zyg version") {
+		t.Fatalf("--version: code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// Missing --agent with --json must emit JSON error, not plain text.
+	dir := t.TempDir()
+	bundle := filepath.Join(dir, "run.zip")
+	writeUnitTestBundle(t, bundle)
+	code, out, _ = execCLI("replay", bundle, "--json")
+	if code != 3 {
+		t.Fatalf("replay missing --agent --json: code=%d, want 3", code)
+	}
+	var payload map[string]string
+	if err := json.Unmarshal([]byte(out), &payload); err != nil || payload["status"] != "error" || !strings.Contains(payload["message"], "--agent") {
+		t.Fatalf("expected JSON error for missing --agent, got %q (err=%v)", out, err)
+	}
+
+	// Pipe, start, and timeout stages must all emit valid JSON error objects in JSON mode.
+	for _, tc := range []struct {
+		name  string
+		stage replayStage
+	}{
+		{"pipe", stagePipe},
+		{"start", stageStart},
+		{"timeout", stageTimeout},
+	} {
+		var outBuf, errBuf bytes.Buffer
+		app := &cliApp{stdout: &outBuf, stderr: &errBuf}
+		c := app.printReplayOutcome(true, replayOutcome{
+			Verdict: verdictError,
+			Stage:   tc.stage,
+			Err:     errors.New("boom"),
+		}, nil, "")
+		if c != 3 {
+			t.Fatalf("%s: code=%d, want 3", tc.name, c)
+		}
+		var m map[string]string
+		if err := json.Unmarshal(outBuf.Bytes(), &m); err != nil || m["status"] != "error" || m["message"] == "" {
+			t.Fatalf("%s: expected JSON error, got stdout=%q stderr=%q (err=%v)", tc.name, outBuf.String(), errBuf.String(), err)
+		}
+	}
+}
