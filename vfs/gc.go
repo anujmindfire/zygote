@@ -2,11 +2,12 @@
 package vfs
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"sort"
+	"slices"
 	"time"
 )
 
@@ -54,13 +55,8 @@ func GC(ctx context.Context, store Store, keep []Snapshot, opts GCOptions) (GCRe
 	var reclaimedBytes int64
 
 	// Sort hashes for deterministic GC traversal
-	sort.Slice(allHashes, func(i, j int) bool {
-		for k := 0; k < 32; k++ {
-			if allHashes[i][k] != allHashes[j][k] {
-				return allHashes[i][k] < allHashes[j][k]
-			}
-		}
-		return false
+	slices.SortFunc(allHashes, func(a, b Hash) int {
+		return bytes.Compare(a[:], b[:])
 	})
 
 	for _, h := range allHashes {

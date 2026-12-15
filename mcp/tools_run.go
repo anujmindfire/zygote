@@ -108,8 +108,7 @@ func (s *session) runStep(_ context.Context, _ *mcpsdk.CallToolRequest, in RunSt
 	}
 
 	s.rec.Step(in.Name)
-	steps := s.rec.Recording().Steps
-	last := steps[len(steps)-1]
+	last, _ := s.rec.LastStep()
 	return nil, RunStepOutput{N: last.N, Name: last.Name, WorldHash: last.Root, Effects: last.Effects}, nil
 }
 
@@ -229,8 +228,7 @@ func (s *session) runInput(ctx context.Context, _ *mcpsdk.CallToolRequest, in Ru
 	}
 
 	s.rec.Step(in.Name)
-	steps := s.rec.Recording().Steps
-	last := steps[len(steps)-1]
+	last, _ := s.rec.LastStep()
 	return nil, RunInputOutput{N: last.N, WorldHash: last.Root, SkippedPaths: skipped}, nil
 }
 

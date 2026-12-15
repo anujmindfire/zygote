@@ -130,7 +130,7 @@ func VerifyManifest(rec Recording, sig []byte, pubKey ed25519.PublicKey) bool {
 // LoadPrivateKey loads an Ed25519 private key from a file.
 // The file may contain either raw 64-byte private key bytes or a 32-byte seed.
 func LoadPrivateKey(path string) (ed25519.PrivateKey, error) {
-	data, err := os.ReadFile(path) //nolint:gosec
+	data, err := os.ReadFile(path) //nolint:gosec // caller-supplied signing key file path
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +145,7 @@ func LoadPrivateKey(path string) (ed25519.PrivateKey, error) {
 
 // LoadPublicKey loads an Ed25519 public key from a file (raw 32 bytes).
 func LoadPublicKey(path string) (ed25519.PublicKey, error) {
-	data, err := os.ReadFile(path) //nolint:gosec
+	data, err := os.ReadFile(path) //nolint:gosec // caller-supplied public key file path
 	if err != nil {
 		return nil, err
 	}

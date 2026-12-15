@@ -26,7 +26,7 @@ import (
 const (
 	defaultEndpoint = "https://api.rivet.dev"
 	defaultRoot     = "/home/agentos"
-	tokenEnv        = "AGENTOS_VM_TOKEN" //nolint:gosec
+	tokenEnv        = "AGENTOS_VM_TOKEN" //nolint:gosec // environment variable name, not a hardcoded credential
 	endpointEnv     = "AGENTOS_ENDPOINT"
 	maxResponse     = 64 << 20
 	maxErrorBody    = 2048
@@ -167,14 +167,14 @@ func (a *Adapter) call(ctx context.Context, action string, input, output any) er
 		return fmt.Errorf("agentos: %s: encode request: %w", action, err)
 	}
 	endpoint := a.endpoint + "/gateway/" + url.PathEscape(a.vmID) + "/action/" + action
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body)) //nolint:gosec
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body)) //nolint:gosec // endpoint is built from configured gateway URL and escaped vmID
 	if err != nil {
 		return fmt.Errorf("agentos: %s: build request: %s", action, a.redact(err.Error()))
 	}
 	req.Header.Set("x-rivet-token", a.token)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := a.client.Do(req) //nolint:gosec
+	resp, err := a.client.Do(req) //nolint:gosec // sends request to configured AgentOS gateway endpoint
 	if err != nil {
 		return fmt.Errorf("agentos: %s: request failed: %s", action, a.redact(err.Error()))
 	}

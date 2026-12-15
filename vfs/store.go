@@ -116,7 +116,7 @@ type DiskStore struct {
 
 // NewDiskStore creates a new DiskStore, creating the root directory if necessary.
 func NewDiskStore(root string) (*DiskStore, error) {
-	if err := os.MkdirAll(root, 0o755); err != nil { //nolint:gosec
+	if err := os.MkdirAll(root, 0o755); err != nil { //nolint:gosec // store root directory needs standard traversal permissions
 		return nil, err
 	}
 	return &DiskStore{root: root}, nil
@@ -180,7 +180,7 @@ func (s *DiskStore) Put(b []byte) (Hash, error) {
 		return hash, nil
 	}
 
-	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // CAS fan-out directory needs standard permissions
 		return hash, err
 	}
 
@@ -197,12 +197,12 @@ func (s *DiskStore) Put(b []byte) (Hash, error) {
 		}
 	}
 
-	if err := os.WriteFile(tmpPath, payload, 0o444); err != nil { //nolint:gosec
+	if err := os.WriteFile(tmpPath, payload, 0o444); err != nil { //nolint:gosec // immutable content-addressed object file
 		return hash, err
 	}
 
 	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath) //nolint:errcheck,gosec
+		_ = os.Remove(tmpPath) //nolint:errcheck,gosec // best-effort cleanup of failed temp write
 		return hash, err
 	}
 
@@ -217,7 +217,7 @@ func (s *DiskStore) Get(h Hash) ([]byte, bool) {
 	hexHash := hex.EncodeToString(h[:])
 	path := filepath.Join(s.root, hexHash[:2], hexHash[2:])
 
-	b, err := os.ReadFile(path) //nolint:gosec
+	b, err := os.ReadFile(path) //nolint:gosec // path is derived strictly from hex-encoded BLAKE3 hash
 	if err != nil {
 		return nil, false
 	}

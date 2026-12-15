@@ -36,7 +36,7 @@ type ExportOptions struct {
 
 // ExportFile writes a highly portable zip bundle containing the Recording manifest
 // and all reachable cryptographically hashed vfs objects.
-func ExportFile(filename string, store vfs.Store, rec Recording, opts ...ExportOption) error {
+func ExportFile(filename string, store vfs.Store, rec Recording, opts ...ExportOption) (retErr error) {
 	var cfg exportConfig
 	for _, opt := range opts {
 		opt(&cfg)
@@ -57,11 +57,15 @@ func ExportFile(filename string, store vfs.Store, rec Recording, opts ...ExportO
 		})
 	}
 
-	f, err := os.Create(filename) //nolint:gosec
+	f, err := os.Create(filename) //nolint:gosec // caller-supplied bundle output path
 	if err != nil {
 		return err
 	}
-	defer f.Close() //nolint:errcheck
+	defer func() {
+		if cerr := f.Close(); cerr != nil && retErr == nil {
+			retErr = cerr
+		}
+	}()
 
 	return writeZip(f, store, rec, effectObjects, cfg.privKey, cfg.compress)
 }

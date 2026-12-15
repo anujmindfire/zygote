@@ -166,7 +166,7 @@ func (a *Adapter) request(ctx context.Context, method, endpoint string, query ur
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, body) //nolint:gosec
+	req, err := http.NewRequestWithContext(ctx, method, target, body) //nolint:gosec // target is constructed from adapter baseURL and fixed Docker Engine API endpoints
 	if err != nil {
 		return nil, fmt.Errorf("oci: building request: %w", err)
 	}
@@ -174,7 +174,7 @@ func (a *Adapter) request(ctx context.Context, method, endpoint string, query ur
 		req.Header.Set("Content-Type", contentType)
 	}
 
-	resp, err := a.client.Do(req) //nolint:gosec
+	resp, err := a.client.Do(req) //nolint:gosec // communicates with configured Docker Engine daemon socket/endpoint
 	if err != nil {
 		return nil, fmt.Errorf("oci: %s %s: %w", method, endpoint, err)
 	}

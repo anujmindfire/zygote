@@ -138,11 +138,11 @@ func (c importConfig) ageIdentities() ([]age.Identity, error) {
 
 // IsEncrypted reports whether the named file is an encrypted bundle.
 func IsEncrypted(filename string) (bool, error) {
-	f, err := os.Open(filename) //nolint:gosec
+	f, err := os.Open(filename) //nolint:gosec // caller-supplied bundle file path
 	if err != nil {
 		return false, err
 	}
-	defer f.Close() //nolint:errcheck
+	defer f.Close() //nolint:errcheck // read-only header inspection
 
 	head := make([]byte, len(ageMagic))
 	n, err := io.ReadFull(f, head)

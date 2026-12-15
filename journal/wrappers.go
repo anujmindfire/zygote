@@ -192,15 +192,15 @@ func WrapRand(recorder *Recorder, replayer *Replayer) *rand.Rand {
 		}
 		seed = int64(data[0]) | int64(data[1])<<8 | int64(data[2])<<16 | int64(data[3])<<24 | int64(data[4])<<32 | int64(data[5])<<40 | int64(data[6])<<48 | int64(data[7])<<56
 	} else {
-		seed = rand.Int63() //nolint:gosec
+		seed = rand.Int63() //nolint:gosec // non-cryptographic PRNG seed recorded for deterministic replay
 
 		var data [8]byte
-		binary.LittleEndian.PutUint64(data[:], uint64(seed)) //nolint:gosec
+		binary.LittleEndian.PutUint64(data[:], uint64(seed)) //nolint:gosec // seed from rand.Int63 is non-negative
 
 		_, _ = recorder.Record("rand", "seed", func() ([]byte, error) {
 			return data[:], nil
 		})
 	}
 
-	return rand.New(rand.NewSource(seed)) //nolint:gosec
+	return rand.New(rand.NewSource(seed)) //nolint:gosec // deterministic PRNG required for replayability
 }

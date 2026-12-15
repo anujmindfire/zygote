@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 
 	"github.com/mindfire/zygote/harness"
@@ -56,21 +55,12 @@ func runReplayContinueLive(app *cliApp, opts replayOptions, bundlePath string, e
 	runCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	cmd := exec.CommandContext(runCtx, "sh", "-c", opts.agent) //nolint:gosec // user-specified agent command is intentionally executed via shell
-	cmd.Env = agentEnv()
-
-	stdoutPipe, err := cmd.StdoutPipe()
+	cmd, stdoutPipe, stdinPipe, stage, err := startAgentProcess(runCtx, opts.agent, "", app.stderr)
 	if err != nil {
-		return fail(3, fmt.Sprintf("creating stdout pipe: %v", err))
-	}
-	stdinPipe, err := cmd.StdinPipe()
-	if err != nil {
-		return fail(3, fmt.Sprintf("creating stdin pipe: %v", err))
-	}
-	cmd.Stderr = app.stderr
-
-	if err := cmd.Start(); err != nil {
-		return fail(3, fmt.Sprintf("starting agent: %v", err))
+		if stage == stageStart {
+			return fail(3, fmt.Sprintf("starting agent: %v", err))
+		}
+		return fail(3, err.Error())
 	}
 
 	srv := harness.NewServer(stdoutPipe, stdinPipe, harness.NewContinueHandler(cont))
@@ -87,7 +77,7 @@ func runReplayContinueLive(app *cliApp, opts replayOptions, bundlePath string, e
 			return app.printReplayOutcome(opts.json, replayOutcome{
 				Verdict:    verdictDiverged,
 				Divergence: divErr,
-				StepName:   recordedStepName(bundle.Recording.AllSteps(), divErr.Step),
+				StepName:   recordedStepName(bundle.Recording.Steps, divErr.Step),
 			}, nil, "")
 		}
 		return fail(3, fmt.Sprintf("harness protocol error: %v", srvErr))
@@ -103,7 +93,7 @@ func runReplayContinueLive(app *cliApp, opts replayOptions, bundlePath string, e
 			return app.printReplayOutcome(opts.json, replayOutcome{
 				Verdict:    verdictDiverged,
 				Divergence: divErr,
-				StepName:   recordedStepName(bundle.Recording.AllSteps(), divErr.Step),
+				StepName:   recordedStepName(bundle.Recording.Steps, divErr.Step),
 			}, nil, "")
 		}
 		return fail(3, err.Error())

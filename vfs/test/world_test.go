@@ -1,6 +1,7 @@
 package vfs_test
 
 import (
+	"errors"
 	"testing"
 	"testing/fstest"
 
@@ -62,5 +63,16 @@ func TestDiff(t *testing.T) {
 
 	if len(changes) != 3 {
 		t.Fatalf("expected 3 changes, got %d", len(changes))
+	}
+}
+
+func TestDecodeTree_RejectsOversizedCount(t *testing.T) {
+	// Malformed 4-byte header claiming 0xffffffff entries must fail without allocating.
+	if _, err := vfs.DecodeTree([]byte{0xff, 0xff, 0xff, 0xff}); !errors.Is(err, vfs.ErrInvalidTree) {
+		t.Fatalf("expected ErrInvalidTree, got %v", err)
+	}
+	got, err := vfs.DecodeTree([]byte{0, 0, 0, 0})
+	if err != nil || len(got) != 0 {
+		t.Fatalf("empty DecodeTree = (%v, %v), want (nil/empty, nil)", got, err)
 	}
 }

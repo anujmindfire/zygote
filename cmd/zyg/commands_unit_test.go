@@ -349,3 +349,27 @@ func TestUnit_VerifyAndReplayValidation(t *testing.T) {
 		t.Fatalf("invalid json code = %d, want 2", c)
 	}
 }
+
+func TestUnit_RecordedStepNameNested(t *testing.T) {
+	steps := []trace.Step{
+		{
+			N:    0,
+			Name: "init",
+			Children: []trace.Step{
+				{
+					N:    1,
+					Name: "child-1",
+					Children: []trace.Step{
+						{N: 2, Name: "grandchild-2"},
+					},
+				},
+			},
+		},
+	}
+	if got := recordedStepName(steps, 2); got != "grandchild-2" {
+		t.Fatalf("recordedStepName(2) = %q, want %q", got, "grandchild-2")
+	}
+	if got := recordedStepName(steps, 0); got != "" {
+		t.Fatalf("recordedStepName(0) = %q, want empty", got)
+	}
+}

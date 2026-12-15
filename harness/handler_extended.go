@@ -3,7 +3,7 @@ package harness
 import (
 	"context"
 	"encoding/hex"
-	"fmt"
+	"errors"
 	"sort"
 
 	"github.com/mindfire/zygote/source/localdir"
@@ -80,7 +80,14 @@ type DoneResult struct {
 	OK bool `json:"ok"`
 }
 
-func fsListWorld(w *vfs.World, p string) ([]FSEntry, error) {
+func worldFSWrite(w *vfs.World, path string, data []byte, mode uint32) error {
+	if mode == 0 {
+		mode = 0o644
+	}
+	return w.WriteFile(path, data, mode)
+}
+
+func worldFSList(w *vfs.World, p string) ([]FSEntry, error) {
 	if p == "" {
 		p = "."
 	}
@@ -93,6 +100,13 @@ func fsListWorld(w *vfs.World, p string) ([]FSEntry, error) {
 		out[i] = FSEntry{Name: e.Name(), IsDir: e.IsDir()}
 	}
 	return out, nil
+}
+
+func worldMaterialise(w *vfs.World, dir string) error {
+	if dir == "" {
+		return errors.New("dir is required")
+	}
+	return localdir.New(dir).Apply(context.Background(), w)
 }
 
 // Input loads files into the recorded world and closes a named input step.
@@ -125,23 +139,17 @@ func (h *RecordHandler) FSRead(path string) ([]byte, error) {
 
 // FSWrite writes a file to the live world.
 func (h *RecordHandler) FSWrite(path string, data []byte, mode uint32) error {
-	if mode == 0 {
-		mode = 0o644
-	}
-	return h.r.World().WriteFile(path, data, mode)
+	return worldFSWrite(h.r.World(), path, data, mode)
 }
 
 // FSList lists a directory in the live world.
 func (h *RecordHandler) FSList(path string) ([]FSEntry, error) {
-	return fsListWorld(h.r.World(), path)
+	return worldFSList(h.r.World(), path)
 }
 
 // Materialise exports the live world to a local directory.
 func (h *RecordHandler) Materialise(dir string) error {
-	if dir == "" {
-		return fmt.Errorf("dir is required")
-	}
-	return localdir.New(dir).Apply(context.Background(), h.r.World())
+	return worldMaterialise(h.r.World(), dir)
 }
 
 // Done cleanly ends the recording session.
@@ -169,23 +177,17 @@ func (h *ReplayHandler) FSRead(path string) ([]byte, error) {
 
 // FSWrite writes a file into the replayed world.
 func (h *ReplayHandler) FSWrite(path string, data []byte, mode uint32) error {
-	if mode == 0 {
-		mode = 0o644
-	}
-	return h.r.World().WriteFile(path, data, mode)
+	return worldFSWrite(h.r.World(), path, data, mode)
 }
 
 // FSList lists a directory in the replayed world.
 func (h *ReplayHandler) FSList(path string) ([]FSEntry, error) {
-	return fsListWorld(h.r.World(), path)
+	return worldFSList(h.r.World(), path)
 }
 
 // Materialise exports the replayed world to a local directory.
 func (h *ReplayHandler) Materialise(dir string) error {
-	if dir == "" {
-		return fmt.Errorf("dir is required")
-	}
-	return localdir.New(dir).Apply(context.Background(), h.r.World())
+	return worldMaterialise(h.r.World(), dir)
 }
 
 // Done cleanly ends the replay session.

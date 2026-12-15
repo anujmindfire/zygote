@@ -35,7 +35,7 @@ type Policy struct {
 
 // LoadPolicy loads a policy from a file.
 func LoadPolicy(path string) (*Policy, error) {
-	b, err := os.ReadFile(path) //nolint:gosec
+	b, err := os.ReadFile(path) //nolint:gosec // user/repo-configured redaction policy file path
 	if err != nil {
 		if os.IsNotExist(err) {
 			return &Policy{}, nil // default empty policy

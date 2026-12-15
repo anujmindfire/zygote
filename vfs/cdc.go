@@ -91,7 +91,7 @@ func ChunkData(data []byte, cfg CDCConfig) [][]byte {
 		return [][]byte{data}
 	}
 
-	avgBits := bits.Len(uint(cfg.AvgSize)) - 1 //nolint:gosec
+	avgBits := bits.Len(uint(cfg.AvgSize)) - 1 //nolint:gosec // normalizeCDCConfig guarantees AvgSize > 0
 	if avgBits < 1 {
 		avgBits = 1
 	}
@@ -149,7 +149,7 @@ func ChunkData(data []byte, cfg CDCConfig) [][]byte {
 func EncodeChunkManifest(hashes []Hash) []byte {
 	buf := make([]byte, len(cdcMagic)+4+len(hashes)*32)
 	copy(buf, cdcMagic)
-	binary.BigEndian.PutUint32(buf[len(cdcMagic):len(cdcMagic)+4], uint32(len(hashes))) //nolint:gosec
+	binary.BigEndian.PutUint32(buf[len(cdcMagic):len(cdcMagic)+4], uint32(len(hashes))) //nolint:gosec // chunk count fits uint32
 	pos := len(cdcMagic) + 4
 	for _, h := range hashes {
 		copy(buf[pos:pos+32], h[:])

@@ -97,7 +97,7 @@ type dirEntry struct {
 func New(ctx context.Context, sandboxID, root string, opts ...Option) (*Adapter, error) {
 	apiKey := os.Getenv("E2B_API_KEY")
 	if apiKey == "" {
-		return nil, fmt.Errorf("e2b: E2B_API_KEY is not set")
+		return nil, errors.New("e2b: E2B_API_KEY is not set")
 	}
 
 	a := &Adapter{
@@ -270,7 +270,7 @@ func entryMode(e dirEntry) (uint32, error) {
 	if m < 0 || m > 0o7777 {
 		return 0, fmt.Errorf("e2b: invalid mode for %s: %d", e.Name, m)
 	}
-	return uint32(m) & 0o777, nil //nolint:gosec
+	return uint32(m) & 0o777, nil //nolint:gosec // m is validated within [0, 0o7777]
 }
 
 func (a *Adapter) walk(ctx context.Context, w *vfs.World, dir, rel string) error {

@@ -94,6 +94,14 @@ func (r *RunRecorder) addStepWithParent(name, actor string, parentID *int, metad
 	return &step
 }
 
+// LastStep returns the most recently recorded step in O(1) time without rebuilding the step tree or copying the journal.
+func (r *RunRecorder) LastStep() (Step, bool) {
+	if len(r.steps) == 0 {
+		return Step{}, false
+	}
+	return r.steps[len(r.steps)-1], true
+}
+
 // Recording returns the finalized manifest of all steps and effects.
 // Steps are structured into a hierarchical step tree (FR-3.10).
 func (r *RunRecorder) Recording() Recording {

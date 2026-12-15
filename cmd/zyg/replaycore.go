@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"time"
 
@@ -51,8 +52,33 @@ func recordedStepName(steps []trace.Step, n int) string {
 		if s.N == n {
 			return s.Name
 		}
+		if name := recordedStepName(s.Children, n); name != "" {
+			return name
+		}
 	}
 	return ""
+}
+
+func startAgentProcess(ctx context.Context, agentCmd, dir string, stderr io.Writer) (*exec.Cmd, io.ReadCloser, io.WriteCloser, replayStage, error) {
+	cmd := exec.CommandContext(ctx, "sh", "-c", agentCmd) //nolint:gosec // user-specified agent command is intentionally executed via shell
+	cmd.Env = agentEnv()
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	cmd.Stderr = stderr
+
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, nil, nil, stagePipe, fmt.Errorf("creating stdout pipe: %w", err)
+	}
+	stdinPipe, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, nil, nil, stagePipe, fmt.Errorf("creating stdin pipe: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, nil, nil, stageStart, err
+	}
+	return cmd, stdoutPipe, stdinPipe, stageNone, nil
 }
 
 func (o replayOutcome) errMessage() string {
@@ -117,21 +143,9 @@ func (app *cliApp) replayWith(ctx context.Context, load func(vfs.Store) (trace.B
 	runCtx, cancel := context.WithCancel(base)
 	defer cancel()
 
-	cmd := exec.CommandContext(runCtx, "sh", "-c", agentCmd) //nolint:gosec // user-specified agent command is intentionally executed via shell
-	cmd.Env = agentEnv()
-
-	stdoutPipe, err := cmd.StdoutPipe()
+	cmd, stdoutPipe, stdinPipe, stage, err := startAgentProcess(runCtx, agentCmd, "", app.stderr)
 	if err != nil {
-		return failedReplay(verdictError, stagePipe, fmt.Errorf("creating stdout pipe: %w", err))
-	}
-	stdinPipe, err := cmd.StdinPipe()
-	if err != nil {
-		return failedReplay(verdictError, stagePipe, fmt.Errorf("creating stdin pipe: %w", err))
-	}
-	cmd.Stderr = app.stderr
-
-	if err := cmd.Start(); err != nil {
-		return failedReplay(verdictError, stageStart, err)
+		return failedReplay(verdictError, stage, err)
 	}
 
 	srv := harness.NewServer(stdoutPipe, stdinPipe, harness.NewReplayHandler(r))

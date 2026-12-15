@@ -96,7 +96,7 @@ func (a *Adapter) Load(ctx context.Context, w *vfs.World) error {
 			return nil
 		}
 
-		data, err := os.ReadFile(path) //nolint:gosec
+		data, err := os.ReadFile(path) //nolint:gosec // path is walked within adapter.Root
 		if err != nil {
 			return err
 		}
@@ -108,7 +108,7 @@ func (a *Adapter) Load(ctx context.Context, w *vfs.World) error {
 
 		rel = filepath.ToSlash(rel)
 
-		return w.WriteFile(rel, data, uint32(info.Mode().Perm())) //nolint:gosec
+		return w.WriteFile(rel, data, uint32(info.Mode().Perm())) //nolint:gosec // Perm() returns 9 permission bits
 	})
 }
 
@@ -151,10 +151,10 @@ func (a *Adapter) Apply(ctx context.Context, w *vfs.World) error {
 			return err
 		}
 
-		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil { //nolint:gosec
+		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil { //nolint:gosec // target directory validated under absRoot
 			return err
 		}
 
-		return os.WriteFile(target, data, info.Mode().Perm()) //nolint:gosec
+		return os.WriteFile(target, data, info.Mode().Perm()) //nolint:gosec // preserves recorded file permissions under validated absRoot
 	})
 }

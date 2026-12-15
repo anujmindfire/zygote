@@ -119,7 +119,7 @@ func readEntry(f *zip.File) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rc.Close() //nolint:errcheck
+	defer rc.Close() //nolint:errcheck // read-only zip entry stream
 	return io.ReadAll(rc)
 }
 
@@ -174,7 +174,7 @@ func parseRunsIndex(f *zip.File) (runsIndex, error) {
 }
 
 func openZipFile(filename string, cfg importConfig) (*zip.Reader, error) {
-	data, err := os.ReadFile(filename) //nolint:gosec
+	data, err := os.ReadFile(filename) //nolint:gosec // caller-supplied archive file path
 	if err != nil {
 		return nil, err
 	}

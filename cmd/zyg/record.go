@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"syscall"
@@ -69,26 +68,13 @@ func runRecord(app *cliApp, opts recordOptions) int {
 	}
 	r.Step("init")
 
-	cmd := exec.CommandContext(ctx, "sh", "-c", opts.agent) //nolint:gosec // user-specified agent command is intentionally executed via shell
-
-	stdoutPipe, err := cmd.StdoutPipe()
+	cmd, stdoutPipe, stdinPipe, stage, err := startAgentProcess(ctx, opts.agent, opts.dir, app.stderr)
 	if err != nil {
-		app.errorf("Error creating stdout pipe: %v\n", err)
-		return 3
-	}
-
-	stdinPipe, err := cmd.StdinPipe()
-	if err != nil {
-		app.errorf("Error creating stdin pipe: %v\n", err)
-		return 3
-	}
-
-	cmd.Stderr = app.stderr
-	cmd.Dir = opts.dir
-	cmd.Env = agentEnv()
-
-	if err := cmd.Start(); err != nil {
-		app.errorf("Error starting agent: %v\n", err)
+		if stage == stageStart {
+			app.errorf("Error starting agent: %v\n", err)
+		} else {
+			app.errorf("Error %v\n", err)
+		}
 		return 3
 	}
 

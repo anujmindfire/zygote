@@ -214,3 +214,31 @@ func TestContinueFromStepDivergenceBeforeKAndValidation(t *testing.T) {
 	}
 	wantDivergence(t, c1.CheckReached(), journal.ClassStepMismatch, 1)
 }
+
+func TestRunRecorderLastStepAndLiveChunks(t *testing.T) {
+	store := vfs.NewMemStore()
+	rec := trace.Record(store)
+	if _, ok := rec.LastStep(); ok {
+		t.Fatal("expected LastStep to return false on empty recorder")
+	}
+	rec.Step("init")
+	last, ok := rec.LastStep()
+	if !ok || last.N != 0 || last.Name != "init" {
+		t.Fatalf("LastStep = (%+v, %v), want step 0 init", last, ok)
+	}
+
+	bundle := trace.Bundle{Recording: rec.Recording(), Store: store}
+	cont, err := trace.ContinueFromStep(store, &bundle, 0, "orig.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	val, chunks, err := cont.EffectChunks("model", "stream-1", func() ([]byte, []int, error) {
+		return []byte("hello world"), []int{5, 6}, nil
+	})
+	if err != nil {
+		t.Fatalf("EffectChunks live failed: %v", err)
+	}
+	if string(val) != "hello world" || len(chunks) != 2 || chunks[0] != 5 || chunks[1] != 6 {
+		t.Fatalf("EffectChunks = (%q, %v), want (%q, [5 6])", string(val), chunks, "hello world")
+	}
+}

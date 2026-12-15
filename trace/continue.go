@@ -95,14 +95,9 @@ func (c *ContinuationRunner) Effect(op, key string, liveFn func() ([]byte, error
 // the runner transitions to live mode immediately after verifying step K.
 func (c *ContinuationRunner) EffectChunks(op, key string, liveFn func() ([]byte, []int, error)) ([]byte, []int, error) {
 	if c.live {
-		val, _, err := c.recorder.RecordEffectChunks(op, key, liveFn)
+		val, chunks, _, err := c.recorder.recordEffectChunksWithActor("", op, key, liveFn)
 		if err != nil {
 			return nil, nil, err
-		}
-		entries := c.recorder.Recorder().Entries()
-		var chunks []int
-		if len(entries) > 0 {
-			chunks = entries[len(entries)-1].Chunks
 		}
 		return val, chunks, nil
 	}

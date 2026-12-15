@@ -25,7 +25,7 @@ func main() {
 	}
 	defer func() { _ = os.RemoveAll(workspace) }()
 
-	_ = os.WriteFile(filepath.Join(workspace, "main.go"), []byte("package main\n\nfunc main() {\n\t// TODO\n}\n"), 0644) //nolint:gosec
+	_ = os.WriteFile(filepath.Join(workspace, "main.go"), []byte("package main\n\nfunc main() {\n\t// TODO\n}\n"), 0o600)
 	fmt.Printf("[1] Created physical workspace at %s\n", workspace)
 
 	// 2. Ingest into Zygote VFS
@@ -51,7 +51,7 @@ func main() {
 	// Agent edits file in VFS
 	b, _ := fs.ReadFile(r.World(), "main.go")
 	newCode := string(b) + "\n// Agent says: " + llmResponse
-	_ = r.World().WriteFile("main.go", []byte(newCode), 0644) //nolint:gosec
+	_ = r.World().WriteFile("main.go", []byte(newCode), 0o644)
 
 	r.Step("agent-edit")
 	rSnap2 := r.World().Snapshot().Root
@@ -61,8 +61,8 @@ func main() {
 	forkA := vfs.Fork(store, r.World().Snapshot())
 	forkB := vfs.Fork(store, r.World().Snapshot())
 
-	_ = forkA.WriteFile("a.txt", []byte("fork A"), 0644) //nolint:gosec
-	_ = forkB.WriteFile("b.txt", []byte("fork B"), 0644) //nolint:gosec
+	_ = forkA.WriteFile("a.txt", []byte("fork A"), 0o644)
+	_ = forkB.WriteFile("b.txt", []byte("fork B"), 0o644)
 	snapA := forkA.Snapshot().Root
 	snapB := forkB.Snapshot().Root
 	fmt.Printf("[4] Forked VFS in memory. Fork A root: %x..., Fork B root: %x...\n", snapA[:4], snapB[:4])
@@ -108,11 +108,11 @@ func main() {
 	// Replay Agent VFS Edit
 	b2, _ := fs.ReadFile(replayWorld, "main.go")
 	newCode2 := string(b2) + "\n// Agent says: " + ans
-	_ = replayWorld.WriteFile("main.go", []byte(newCode2), 0644) //nolint:gosec
+	_ = replayWorld.WriteFile("main.go", []byte(newCode2), 0o644)
 
 	// 7. Divergence Detection
 	// Intentionally diverge!
-	_ = replayWorld.WriteFile("rogue.txt", []byte("I am a bad agent"), 0644) //nolint:gosec
+	_ = replayWorld.WriteFile("rogue.txt", []byte("I am a bad agent"), 0o644)
 	fmt.Println("[7] Agent intentionally diverged during replay by writing rogue.txt")
 
 	replaySnap := replayWorld.Snapshot()
