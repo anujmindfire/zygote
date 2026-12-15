@@ -87,7 +87,7 @@ func New(ctx context.Context, containerID, root string, opts ...Option) (*Adapte
 	}
 
 	if a.client == nil && a.baseURL != "" {
-		a.client = http.DefaultClient
+		a.client = &http.Client{Timeout: defaultHTTPTimeout}
 	}
 	if a.client == nil || a.baseURL == "" {
 		c, b, err := connect(resolveHost())
