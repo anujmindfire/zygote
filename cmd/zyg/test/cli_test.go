@@ -64,14 +64,14 @@ func TestCLISigningAndVerification(t *testing.T) {
 		t.Fatalf("writing redact policy: %v", err)
 	}
 
-	redactCmd := exec.Command(zyg, "redact", bundlePath, "--policy", policyPath, "--out", signedBundlePath, "--sign", "--key", privKeyPath) //nolint:gosec // test executes locally built zyg binary
+	redactCmd := exec.CommandContext(t.Context(), zyg, "redact", bundlePath, "--policy", policyPath, "--out", signedBundlePath, "--sign", "--key", privKeyPath) //nolint:gosec // test executes locally built zyg binary
 	if out, err := redactCmd.CombinedOutput(); err != nil {
 		t.Fatalf("zyg redact failed: %v\noutput: %s", err, string(out))
 	}
 
 	// 4. Test `zyg inspect` on signed bundle
 	// 4a. Inspect without verify key
-	inspectCmd1 := exec.Command(zyg, "inspect", signedBundlePath) //nolint:gosec // test executes locally built zyg binary
+	inspectCmd1 := exec.CommandContext(t.Context(), zyg, "inspect", signedBundlePath) //nolint:gosec // test executes locally built zyg binary
 	out, err := inspectCmd1.CombinedOutput()
 	if err != nil {
 		t.Fatalf("zyg inspect failed: %v\noutput: %s", err, string(out))
@@ -81,7 +81,7 @@ func TestCLISigningAndVerification(t *testing.T) {
 	}
 
 	// 4b. Inspect with valid verify key
-	inspectCmd2 := exec.Command(zyg, "inspect", signedBundlePath, "--verify-key", pubKeyPath) //nolint:gosec // test executes locally built zyg binary
+	inspectCmd2 := exec.CommandContext(t.Context(), zyg, "inspect", signedBundlePath, "--verify-key", pubKeyPath) //nolint:gosec // test executes locally built zyg binary
 	out, err = inspectCmd2.CombinedOutput()
 	if err != nil {
 		t.Fatalf("zyg inspect with valid key failed: %v\noutput: %s", err, string(out))
@@ -97,7 +97,7 @@ func TestCLISigningAndVerification(t *testing.T) {
 		t.Fatalf("writing wrong pub key: %v", err)
 	}
 
-	inspectCmd3 := exec.Command(zyg, "inspect", signedBundlePath, "--verify-key", wrongPubKeyPath) //nolint:gosec // test executes locally built zyg binary
+	inspectCmd3 := exec.CommandContext(t.Context(), zyg, "inspect", signedBundlePath, "--verify-key", wrongPubKeyPath) //nolint:gosec // test executes locally built zyg binary
 	out, err = inspectCmd3.CombinedOutput()
 	if err == nil {
 		t.Fatalf("expected zyg inspect with wrong key to fail, but it succeeded: %s", string(out))
@@ -108,7 +108,7 @@ func TestCLISigningAndVerification(t *testing.T) {
 
 	// 5. Test `zyg verify`
 	// 5a. Verify with valid key
-	verifyCmd1 := exec.Command(zyg, "verify", signedBundlePath, "--verify-key", pubKeyPath) //nolint:gosec // test executes locally built zyg binary
+	verifyCmd1 := exec.CommandContext(t.Context(), zyg, "verify", signedBundlePath, "--verify-key", pubKeyPath) //nolint:gosec // test executes locally built zyg binary
 	out, err = verifyCmd1.CombinedOutput()
 	if err != nil {
 		t.Fatalf("zyg verify with valid key failed: %v\noutput: %s", err, string(out))
@@ -118,7 +118,7 @@ func TestCLISigningAndVerification(t *testing.T) {
 	}
 
 	// 5b. Verify with wrong key
-	verifyCmd2 := exec.Command(zyg, "verify", signedBundlePath, "--verify-key", wrongPubKeyPath) //nolint:gosec // test executes locally built zyg binary
+	verifyCmd2 := exec.CommandContext(t.Context(), zyg, "verify", signedBundlePath, "--verify-key", wrongPubKeyPath) //nolint:gosec // test executes locally built zyg binary
 	out, err = verifyCmd2.CombinedOutput()
 	if err == nil {
 		t.Fatalf("expected zyg verify with wrong key to fail, but it succeeded: %s", string(out))
@@ -128,7 +128,7 @@ func TestCLISigningAndVerification(t *testing.T) {
 	}
 
 	// 5c. Verify unsigned bundle with verify-key -> should fail with exit code 2
-	verifyCmd3 := exec.Command(zyg, "verify", bundlePath, "--verify-key", pubKeyPath) //nolint:gosec // test executes locally built zyg binary
+	verifyCmd3 := exec.CommandContext(t.Context(), zyg, "verify", bundlePath, "--verify-key", pubKeyPath) //nolint:gosec // test executes locally built zyg binary
 	out, err = verifyCmd3.CombinedOutput()
 	if err == nil {
 		t.Fatalf("expected zyg verify unsigned bundle with key to fail, but it succeeded: %s", string(out))
@@ -143,7 +143,7 @@ func TestCLISigningAndVerification(t *testing.T) {
 		return bytes.Replace(b, []byte("cli-test-agent"), []byte("hacker-agent"), 1)
 	})
 
-	verifyCmd4 := exec.Command(zyg, "verify", tamperedSignedBundle, "--verify-key", pubKeyPath) //nolint:gosec // test executes locally built zyg binary
+	verifyCmd4 := exec.CommandContext(t.Context(), zyg, "verify", tamperedSignedBundle, "--verify-key", pubKeyPath) //nolint:gosec // test executes locally built zyg binary
 	out, err = verifyCmd4.CombinedOutput()
 	if err == nil {
 		t.Fatalf("expected zyg verify on tampered bundle to fail, but it succeeded: %s", string(out))
@@ -231,7 +231,7 @@ func TestCLIGarbageCollection(t *testing.T) {
 	}
 
 	// 1. Test zyg gc --dry-run
-	cmdDry := exec.Command(zyg, "gc", "--store", storePath, "--keep", snapHex, "--dry-run", "--grace-period", "0s") //nolint:gosec // test executes locally built zyg binary
+	cmdDry := exec.CommandContext(t.Context(), zyg, "gc", "--store", storePath, "--keep", snapHex, "--dry-run", "--grace-period", "0s") //nolint:gosec // test executes locally built zyg binary
 	out, err := cmdDry.CombinedOutput()
 	if err != nil {
 		t.Fatalf("zyg gc --dry-run failed: %v\noutput: %s", err, string(out))
@@ -245,7 +245,7 @@ func TestCLIGarbageCollection(t *testing.T) {
 	}
 
 	// 2. Test zyg gc invalid keep hash -> exit code 3
-	cmdBad := exec.Command(zyg, "gc", "--store", storePath, "--keep", "invalid-hash") //nolint:gosec // test executes locally built zyg binary
+	cmdBad := exec.CommandContext(t.Context(), zyg, "gc", "--store", storePath, "--keep", "invalid-hash") //nolint:gosec // test executes locally built zyg binary
 	out, err = cmdBad.CombinedOutput()
 	if err == nil {
 		t.Fatalf("expected error on invalid keep hash, got success: %s", string(out))
@@ -255,7 +255,7 @@ func TestCLIGarbageCollection(t *testing.T) {
 	}
 
 	// 3. Test zyg gc real run
-	cmdReal := exec.Command(zyg, "gc", "--store", storePath, "--keep", snapHex, "--grace-period", "0s") //nolint:gosec // test executes locally built zyg binary
+	cmdReal := exec.CommandContext(t.Context(), zyg, "gc", "--store", storePath, "--keep", snapHex, "--grace-period", "0s") //nolint:gosec // test executes locally built zyg binary
 	out, err = cmdReal.CombinedOutput()
 	if err != nil {
 		t.Fatalf("zyg gc real failed: %v\noutput: %s", err, string(out))
@@ -302,14 +302,14 @@ func TestCLIZstdCompression(t *testing.T) {
 		t.Fatalf("writing policy: %v", err)
 	}
 
-	cmdRedact := exec.Command(zyg, "redact", bundlePath, "--policy", policyPath, "--out", compressedBundle, "--compress") //nolint:gosec // test executes locally built zyg binary
+	cmdRedact := exec.CommandContext(t.Context(), zyg, "redact", bundlePath, "--policy", policyPath, "--out", compressedBundle, "--compress") //nolint:gosec // test executes locally built zyg binary
 	out, err := cmdRedact.CombinedOutput()
 	if err != nil {
 		t.Fatalf("zyg redact --compress failed: %v\noutput: %s", err, string(out))
 	}
 
 	// 3. Inspect compressed bundle via zyg inspect
-	cmdInspect := exec.Command(zyg, "inspect", compressedBundle, "--meta") //nolint:gosec // test executes locally built zyg binary
+	cmdInspect := exec.CommandContext(t.Context(), zyg, "inspect", compressedBundle, "--meta") //nolint:gosec // test executes locally built zyg binary
 	out, err = cmdInspect.CombinedOutput()
 	if err != nil {
 		t.Fatalf("zyg inspect failed on compressed bundle: %v\noutput: %s", err, string(out))
@@ -319,7 +319,7 @@ func TestCLIZstdCompression(t *testing.T) {
 	}
 
 	// 4. Verify compressed bundle via zyg verify
-	cmdVerify := exec.Command(zyg, "verify", compressedBundle) //nolint:gosec // test executes locally built zyg binary
+	cmdVerify := exec.CommandContext(t.Context(), zyg, "verify", compressedBundle) //nolint:gosec // test executes locally built zyg binary
 	out, err = cmdVerify.CombinedOutput()
 	if err != nil {
 		t.Fatalf("zyg verify failed on compressed bundle: %v\noutput: %s", err, string(out))
@@ -350,7 +350,7 @@ func TestCLINestedStepsTree(t *testing.T) {
 		t.Fatalf("ExportFile failed: %v", err)
 	}
 
-	cmd := exec.Command(zyg, "steps", bundlePath) //nolint:gosec // test executes locally built zyg binary
+	cmd := exec.CommandContext(t.Context(), zyg, "steps", bundlePath) //nolint:gosec // test executes locally built zyg binary
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("zyg steps failed: %v\noutput: %s", err, string(out))
@@ -452,7 +452,7 @@ else:
 	}
 
 	// A. Normal replay without substitution -> Match
-	cmdMatch := exec.Command(zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--json") //nolint:gosec // test executes locally built zyg binary
+	cmdMatch := exec.CommandContext(t.Context(), zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--json") //nolint:gosec // test executes locally built zyg binary
 	outMatch, err := cmdMatch.CombinedOutput()
 	if err != nil {
 		t.Fatalf("zyg replay match failed: %v\noutput: %s", err, string(outMatch))
@@ -470,7 +470,7 @@ else:
 
 	// B. Replay with substitution -> Effect divergence at step 1 (--json)
 	substFlag := fmt.Sprintf("0=%s", substFilePath)
-	cmdSubst := exec.Command(zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--substitute", substFlag, "--json") //nolint:gosec // test executes locally built zyg binary
+	cmdSubst := exec.CommandContext(t.Context(), zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--substitute", substFlag, "--json") //nolint:gosec // test executes locally built zyg binary
 	outSubst, err := cmdSubst.CombinedOutput()
 	if err == nil {
 		t.Fatalf("expected divergence exit code 1, but got success: %s", string(outSubst))
@@ -498,7 +498,7 @@ else:
 	}
 
 	// B2. Replay with substitution in human-readable mode (non-JSON)
-	cmdSubstText := exec.Command(zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--substitute", substFlag) //nolint:gosec // test executes locally built zyg binary
+	cmdSubstText := exec.CommandContext(t.Context(), zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--substitute", substFlag) //nolint:gosec // test executes locally built zyg binary
 	outSubstText, err := cmdSubstText.CombinedOutput()
 	if err == nil || cmdSubstText.ProcessState.ExitCode() != 1 {
 		t.Fatalf("expected exit code 1 in text mode, err=%v, out=%s", err, string(outSubstText))
@@ -526,7 +526,7 @@ else:
 	}); err != nil {
 		t.Fatal(err)
 	}
-	cmdSignedSubst := exec.Command(zyg, "replay", signedCompressedPath, "--agent", "python3 "+agentScriptPath, "--verify-key", pubKeyPath, "--substitute", substFlag, "--json") //nolint:gosec // test executes locally built zyg binary
+	cmdSignedSubst := exec.CommandContext(t.Context(), zyg, "replay", signedCompressedPath, "--agent", "python3 "+agentScriptPath, "--verify-key", pubKeyPath, "--substitute", substFlag, "--json") //nolint:gosec // test executes locally built zyg binary
 	outSignedSubst, err := cmdSignedSubst.CombinedOutput()
 	if err == nil || cmdSignedSubst.ProcessState.ExitCode() != 1 {
 		t.Fatalf("expected divergence exit code 1 on signed+compressed bundle, err=%v, out=%s", err, string(outSignedSubst))
@@ -550,7 +550,7 @@ else:
 
 	// D. Validation failures:
 	// D1. Non-existent sequence number
-	cmdBadSeq := exec.Command(zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--substitute", "42="+substFilePath, "--json") //nolint:gosec // test executes locally built zyg binary
+	cmdBadSeq := exec.CommandContext(t.Context(), zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--substitute", "42="+substFilePath, "--json") //nolint:gosec // test executes locally built zyg binary
 	outBadSeq, err := cmdBadSeq.CombinedOutput()
 	if err == nil {
 		t.Fatal("expected failure on non-existent seq")
@@ -563,7 +563,7 @@ else:
 	}
 
 	// D2. Malformed substitute flag
-	cmdBadFormat := exec.Command(zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--substitute", "invalid-format", "--json") //nolint:gosec // test executes locally built zyg binary
+	cmdBadFormat := exec.CommandContext(t.Context(), zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--substitute", "invalid-format", "--json") //nolint:gosec // test executes locally built zyg binary
 	outBadFormat, err := cmdBadFormat.CombinedOutput()
 	if err == nil {
 		t.Fatal("expected failure on malformed flag")
@@ -576,7 +576,7 @@ else:
 	}
 
 	// D3. Missing file
-	cmdMissingFile := exec.Command(zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--substitute", "0=/nonexistent/path/file.txt", "--json") //nolint:gosec // test executes locally built zyg binary
+	cmdMissingFile := exec.CommandContext(t.Context(), zyg, "replay", bundlePath, "--agent", "python3 "+agentScriptPath, "--substitute", "0=/nonexistent/path/file.txt", "--json") //nolint:gosec // test executes locally built zyg binary
 	outMissingFile, err := cmdMissingFile.CombinedOutput()
 	if err == nil {
 		t.Fatal("expected failure on missing file")
