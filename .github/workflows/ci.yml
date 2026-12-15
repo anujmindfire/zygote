@@ -34,8 +34,15 @@ jobs:
       - name: Run golangci-lint
         uses: golangci/golangci-lint-action@v7
         with:
-          version: v2.1.6
-          skip-pkg-cache: false
+          version: v2.9.0
+      - name: Ensure golangci-lint is on PATH
+        run: |
+          if ! command -v golangci-lint >/dev/null 2>&1; then
+            lint_bin=$(find "$HOME" -maxdepth 2 -name golangci-lint -type f 2>/dev/null | head -n 1)
+            if [ -n "$lint_bin" ]; then
+              echo "$(dirname "$lint_bin")" >> "$GITHUB_PATH"
+            fi
+          fi
       - name: Run pre-commit hooks
         uses: pre-commit/action@v3.0.1
       - name: Verify go.mod and go.sum are tidy
