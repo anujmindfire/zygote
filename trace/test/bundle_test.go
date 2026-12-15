@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -12,10 +13,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mindfire/zygote/journal"
-	"github.com/mindfire/zygote/pkg/compress"
-	"github.com/mindfire/zygote/trace"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/internal/compress"
+	"github.com/mindfire-test/zygote/journal"
+	"github.com/mindfire-test/zygote/trace"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 func TestRecordAndBundle(t *testing.T) {
@@ -870,5 +871,85 @@ func TestWhatIfReplay_CASAndEncryptedBundle(t *testing.T) {
 	}
 	if bundle.Recording.Effects[1].ValueRef == "" || len(bundle.Recording.Effects[1].Chunks) != 2 {
 		t.Fatalf("original in-memory bundle effect was mutated: %+v", bundle.Recording.Effects[1])
+	}
+}
+
+func writeRawZip(t *testing.T, path string, entries map[string][]byte) {
+	t.Helper()
+	f, err := os.Create(path) //nolint:gosec // test writes synthetic zip in t.TempDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := f.Close(); err != nil {
+			t.Errorf("close zip file: %v", err)
+		}
+	}()
+	zw := zip.NewWriter(f)
+	for name, data := range entries {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestImportRejectsMissingManifest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "no_manifest.zip")
+	writeRawZip(t, path, map[string][]byte{
+		"README.txt": []byte("no trace.json here"),
+	})
+
+	_, err := trace.ImportFile(path, vfs.NewMemStore())
+	if !errors.Is(err, trace.ErrMissingManifest) {
+		t.Fatalf("expected ErrMissingManifest, got %v", err)
+	}
+}
+
+func TestImportRejectsInvalidObjectName(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bad_obj.zip")
+	recBytes, err := json.Marshal(trace.Recording{
+		Version:       1,
+		HashAlgorithm: "blake3",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRawZip(t, path, map[string][]byte{
+		"trace.json":            recBytes,
+		"objects/not-a-hex.txt": []byte("payload"),
+	})
+
+	_, err = trace.ImportFile(path, vfs.NewMemStore())
+	if !errors.Is(err, trace.ErrInvalidObjectName) {
+		t.Fatalf("expected ErrInvalidObjectName, got %v", err)
+	}
+}
+
+func TestImportRejectsMalformedStepRoot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bad_root.zip")
+	recBytes, err := json.Marshal(trace.Recording{
+		Version:       1,
+		HashAlgorithm: "blake3",
+		Steps: []trace.Step{
+			{N: 0, Name: "init", Root: "not-a-valid-root"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRawZip(t, path, map[string][]byte{
+		"trace.json": recBytes,
+	})
+
+	_, err = trace.ImportFile(path, vfs.NewMemStore())
+	if !errors.Is(err, trace.ErrInvalidStepRoot) {
+		t.Fatalf("expected ErrInvalidStepRoot, got %v", err)
 	}
 }

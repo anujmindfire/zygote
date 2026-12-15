@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/mindfire/zygote/harness"
-	"github.com/mindfire/zygote/pkg/redact"
-	"github.com/mindfire/zygote/source/localdir"
-	"github.com/mindfire/zygote/trace"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/harness"
+	"github.com/mindfire-test/zygote/internal/redact"
+	"github.com/mindfire-test/zygote/source/localdir"
+	"github.com/mindfire-test/zygote/trace"
+	"github.com/mindfire-test/zygote/vfs"
 	"github.com/spf13/cobra"
 )
 

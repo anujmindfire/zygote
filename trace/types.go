@@ -1,8 +1,8 @@
 package trace
 
 import (
-	"github.com/mindfire/zygote/journal"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/journal"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 // Step represents a snapshot of the agent's world at a named boundary.

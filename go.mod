@@ -1,6 +1,6 @@
-module github.com/mindfire/zygote
+module github.com/mindfire-test/zygote
 
-go 1.25.14
+go 1.26.10
 
 require (
 	filippo.io/age v1.3.2

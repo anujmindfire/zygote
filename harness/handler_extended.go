@@ -6,8 +6,8 @@ import (
 	"errors"
 	"sort"
 
-	"github.com/mindfire/zygote/source/localdir"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/source/localdir"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 // ExtendedHandler is implemented by handlers that support the full SRS §5.3

@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mindfire/zygote/source"
-	"github.com/mindfire/zygote/source/conformance"
-	"github.com/mindfire/zygote/source/oci"
+	"github.com/mindfire-test/zygote/source"
+	"github.com/mindfire-test/zygote/source/conformance"
+	"github.com/mindfire-test/zygote/source/oci"
 )
 
 type ociFactory struct{}

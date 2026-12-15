@@ -37,7 +37,7 @@ func TestMain(m *testing.M) {
 	if runtime.GOOS == "windows" {
 		zygBinary += ".exe"
 	}
-	if out, err := exec.CommandContext(context.Background(), "go", "build", "-o", zygBinary, "github.com/mindfire/zygote/cmd/zyg").CombinedOutput(); err != nil { //nolint:gosec // test builds the local CLI binary into a temp dir
+	if out, err := exec.CommandContext(context.Background(), "go", "build", "-o", zygBinary, "github.com/mindfire-test/zygote/cmd/zyg").CombinedOutput(); err != nil { //nolint:gosec // test builds the local CLI binary into a temp dir
 		panic("building zyg: " + err.Error() + "\n" + string(out))
 	}
 	code = m.Run()

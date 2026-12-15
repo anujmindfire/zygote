@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 func BenchmarkForkLargeWorld(b *testing.B) {

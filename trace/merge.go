@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"filippo.io/age"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 // MergeStats describes a merged archive.

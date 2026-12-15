@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 func TestGC_MemStore(t *testing.T) {
@@ -272,5 +272,56 @@ func TestGC_MissingBlockFailsafe(t *testing.T) {
 	// Orphan must still be in the store
 	if _, ok := store.Get(orphanHash); !ok {
 		t.Fatalf("orphan was deleted despite keep snapshot validation failure")
+	}
+}
+
+type refreshingStore struct {
+	vfs.Store
+	target    vfs.Hash
+	statCalls int
+}
+
+func (s *refreshingStore) Stat(h vfs.Hash) (vfs.ObjectInfo, error) {
+	info, err := s.Store.Stat(h)
+	if err != nil {
+		return info, err
+	}
+	if h == s.target {
+		s.statCalls++
+		if s.statCalls == 1 {
+			// Candidate discovery sees an expired object.
+			info.ModTime = time.Now().Add(-1 * time.Hour)
+		} else {
+			// Pre-delete recheck sees a concurrent Put refreshed the object.
+			info.ModTime = time.Now()
+		}
+	}
+	return info, nil
+}
+
+func TestGC_RechecksGracePeriodBeforeDelete(t *testing.T) {
+	ctx := context.Background()
+	mem := vfs.NewMemStore()
+	orphanHash, err := mem.Put([]byte("concurrently refreshed orphan"))
+	if err != nil {
+		t.Fatalf("Put failed: %v", err)
+	}
+
+	wrapped := &refreshingStore{Store: mem, target: orphanHash}
+	res, err := vfs.GC(ctx, wrapped, nil, vfs.GCOptions{
+		DryRun:      false,
+		GracePeriod: 5 * time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("GC failed: %v", err)
+	}
+	if res.CandidateObjects != 1 {
+		t.Fatalf("expected 1 candidate, got %d", res.CandidateObjects)
+	}
+	if res.DeletedObjects != 0 {
+		t.Fatalf("expected 0 deletions after grace-period refresh, got %d", res.DeletedObjects)
+	}
+	if _, ok := mem.Get(orphanHash); !ok {
+		t.Fatal("concurrently refreshed object was unexpectedly deleted")
 	}
 }

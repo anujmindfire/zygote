@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mindfire/zygote/trace"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/trace"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 func replayFixture(t *testing.T) string {

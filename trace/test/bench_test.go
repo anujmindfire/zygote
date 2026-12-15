@@ -3,8 +3,8 @@ package trace_test
 import (
 	"testing"
 
-	"github.com/mindfire/zygote/trace"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/trace"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 func BenchmarkRecordingOverhead(b *testing.B) {

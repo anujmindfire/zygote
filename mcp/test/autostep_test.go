@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mindfire/zygote/harness"
-	"github.com/mindfire/zygote/mcp"
-	"github.com/mindfire/zygote/trace"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/harness"
+	"github.com/mindfire-test/zygote/mcp"
+	"github.com/mindfire-test/zygote/trace"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 func stepSummary(rec trace.Recording) []string {

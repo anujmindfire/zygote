@@ -14,8 +14,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mindfire/zygote/pkg/compress"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/internal/compress"
+	"github.com/mindfire-test/zygote/vfs"
 	"lukechampine.com/blake3"
 )
 
@@ -26,6 +26,12 @@ var (
 	ErrMissingObject = errors.New("corrupt bundle: recording relies on objects not present in the bundle")
 	// ErrPathTraversal indicates a dangerous path entry in bundle.
 	ErrPathTraversal = errors.New("corrupt bundle: path traversal detected")
+	// ErrMissingManifest indicates a bundle archive without trace.json.
+	ErrMissingManifest = errors.New("corrupt bundle: missing trace.json")
+	// ErrInvalidObjectName indicates an objects/ entry not named by a 64-character lowercase BLAKE3 hex hash.
+	ErrInvalidObjectName = errors.New("corrupt bundle: invalid object entry name")
+	// ErrInvalidStepRoot indicates a step whose root hash is empty or malformed.
+	ErrInvalidStepRoot = errors.New("corrupt bundle: malformed step root hash")
 )
 
 // ExportOptions specifies configuration options for exporting a bundle.
@@ -122,15 +128,14 @@ func writeZip(w io.Writer, store vfs.Store, rec Recording, effectObjects map[vfs
 		}
 	}
 
-	// 3. Identify all reachable objects
-	var snaps []vfs.Snapshot
-	for _, step := range rec.Steps {
-		var h vfs.Hash
-		hb, err := hex.DecodeString(step.Root)
-		if err != nil || len(hb) != 32 {
-			continue
+	// 3. Identify all reachable objects (including nested child steps)
+	allSteps := rec.AllSteps()
+	snaps := make([]vfs.Snapshot, 0, len(allSteps))
+	for _, step := range allSteps {
+		h, err := decodeStepRoot(step.Root)
+		if err != nil {
+			return fmt.Errorf("%w: step %d (%s)", err, step.N, step.Name)
 		}
-		copy(h[:], hb)
 		snaps = append(snaps, vfs.Snapshot{Root: h})
 	}
 
@@ -218,29 +223,49 @@ func ImportVerifiedFile(filename string, store vfs.Store, pubKey []byte, opts ..
 	return ImportFile(filename, store, opts...)
 }
 
+func decodeStepRoot(root string) (vfs.Hash, error) {
+	var h vfs.Hash
+	if len(root) != len(h)*2 {
+		return h, ErrInvalidStepRoot
+	}
+	hb, err := hex.DecodeString(root)
+	if err != nil || len(hb) != len(h) {
+		return h, ErrInvalidStepRoot
+	}
+	copy(h[:], hb)
+	return h, nil
+}
+
 func importZip(r *zip.Reader, store vfs.Store, pubKey []byte) (Bundle, error) {
+	type objectEntry struct {
+		file *zip.File
+		hash vfs.Hash
+	}
+
 	var rec Recording
 	var signature []byte
+	var hasManifest bool
+	var objectFiles []objectEntry
+	seen := make(map[string]struct{}, len(r.File))
 
-	// 1. Read objects and verify integrity (FR-4.3)
+	// Pass 1: validate entry names/paths and read manifest + signature without mutating store.
 	for _, f := range r.File {
 		if strings.Contains(f.Name, "..") || strings.HasPrefix(f.Name, "/") || strings.HasPrefix(f.Name, "\\") {
 			return Bundle{}, ErrPathTraversal
 		}
-		if f.Name == "signature" {
-			rc, err := f.Open()
-			if err != nil {
-				return Bundle{}, err
-			}
-			sigBytes, err := io.ReadAll(rc)
-			_ = rc.Close()
+		if _, dup := seen[f.Name]; dup {
+			return Bundle{}, fmt.Errorf("corrupt bundle: duplicate entry %q", f.Name)
+		}
+		seen[f.Name] = struct{}{}
+
+		switch {
+		case f.Name == "signature":
+			sigBytes, err := readEntry(f)
 			if err != nil {
 				return Bundle{}, err
 			}
 			signature = sigBytes
-			continue
-		}
-		if f.Name == "trace.json" {
+		case f.Name == "trace.json":
 			rc, err := f.Open()
 			if err != nil {
 				return Bundle{}, err
@@ -254,44 +279,58 @@ func importZip(r *zip.Reader, store vfs.Store, pubKey []byte) (Bundle, error) {
 			if rec.Version != 1 {
 				return Bundle{}, fmt.Errorf("unsupported format version: %d", rec.Version)
 			}
-			continue
-		}
-
-		if strings.HasPrefix(f.Name, "objects/") {
-			hexName := strings.TrimPrefix(f.Name, "objects/")
-			expectedHash, err := hex.DecodeString(hexName)
-			if err != nil || len(expectedHash) != 32 {
+			hasManifest = true
+		case strings.HasPrefix(f.Name, "objects/"):
+			if f.Name == "objects/" && f.FileInfo().IsDir() {
 				continue
 			}
-
-			rc, err := f.Open()
-			if err != nil {
-				return Bundle{}, err
+			hexName := strings.TrimPrefix(f.Name, "objects/")
+			expectedHash, ok := isObjectName(hexName)
+			if !ok {
+				return Bundle{}, fmt.Errorf("%w: %s", ErrInvalidObjectName, f.Name)
 			}
-			raw, err := io.ReadAll(rc)
-			_ = rc.Close()
-			if err != nil {
-				return Bundle{}, err
-			}
+			objectFiles = append(objectFiles, objectEntry{file: f, hash: expectedHash})
+		}
+	}
 
-			data := raw
-			if compress.IsCompressed(raw) {
-				if decompressed, err := compress.Decompress(raw); err == nil {
-					actualHash := blake3.Sum256(decompressed)
-					if bytes.Equal(actualHash[:], expectedHash) {
-						data = decompressed
-					}
+	if !hasManifest {
+		return Bundle{}, ErrMissingManifest
+	}
+
+	// Verify signature before storing any objects into store.
+	verified := false
+	if len(pubKey) > 0 {
+		if len(signature) == 0 {
+			return Bundle{}, ErrNoSignature
+		}
+		if !VerifyManifest(rec, signature, pubKey) {
+			return Bundle{}, ErrInvalidSignature
+		}
+		verified = true
+	}
+
+	// Pass 2: verify each object's BLAKE3 digest and store it (FR-4.3).
+	for _, obj := range objectFiles {
+		raw, err := readEntry(obj.file)
+		if err != nil {
+			return Bundle{}, err
+		}
+
+		data := raw
+		if compress.IsCompressed(raw) {
+			if decompressed, err := compress.Decompress(raw); err == nil {
+				if vfs.Hash(blake3.Sum256(decompressed)) == obj.hash {
+					data = decompressed
 				}
 			}
+		}
 
-			actualHash := blake3.Sum256(data)
-			if !bytes.Equal(actualHash[:], expectedHash) {
-				return Bundle{}, ErrHashMismatch
-			}
+		if vfs.Hash(blake3.Sum256(data)) != obj.hash {
+			return Bundle{}, ErrHashMismatch
+		}
 
-			if _, err := store.Put(data); err != nil {
-				return Bundle{}, err
-			}
+		if _, err := store.Put(data); err != nil {
+			return Bundle{}, err
 		}
 	}
 
@@ -299,27 +338,15 @@ func importZip(r *zip.Reader, store vfs.Store, pubKey []byte) (Bundle, error) {
 		return Bundle{}, err
 	}
 
-	// 2. Validate reachability (FR-4.4)
-	for _, step := range rec.Steps {
-		var h vfs.Hash
-		hb, err := hex.DecodeString(step.Root)
-		if err == nil && len(hb) == 32 {
-			copy(h[:], hb)
-			if err := vfs.Verify(context.Background(), store, vfs.Snapshot{Root: h}); err != nil {
-				return Bundle{}, ErrMissingObject
-			}
+	// Pass 3: validate reachability for all steps including nested steps (FR-4.4).
+	for _, step := range rec.AllSteps() {
+		h, err := decodeStepRoot(step.Root)
+		if err != nil {
+			return Bundle{}, fmt.Errorf("%w: step %d (%s)", err, step.N, step.Name)
 		}
-	}
-
-	verified := false
-	if len(pubKey) > 0 {
-		if len(signature) == 0 {
-			return Bundle{Recording: rec, Store: store, Signature: signature}, ErrNoSignature
+		if err := vfs.Verify(context.Background(), store, vfs.Snapshot{Root: h}); err != nil {
+			return Bundle{}, ErrMissingObject
 		}
-		if !VerifyManifest(rec, signature, pubKey) {
-			return Bundle{Recording: rec, Store: store, Signature: signature}, ErrInvalidSignature
-		}
-		verified = true
 	}
 
 	return Bundle{Recording: rec, Store: store, Signature: signature, Verified: verified}, nil

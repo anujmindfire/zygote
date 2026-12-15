@@ -3,7 +3,7 @@ package harness
 import (
 	"encoding/hex"
 
-	"github.com/mindfire/zygote/trace"
+	"github.com/mindfire-test/zygote/trace"
 )
 
 // ReplayHandler bridges the JSON-RPC interface to a trace.RunReplayer.

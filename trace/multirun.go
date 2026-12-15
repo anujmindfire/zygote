@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 // Multi-run archive layout (zip). A multi-run archive holds several recordings that share one object store:
@@ -321,13 +321,11 @@ func checkRun(store vfs.Store, rec Recording) error {
 	if err := validateEffects(store, rec.Effects); err != nil {
 		return err
 	}
-	for _, step := range rec.Steps {
-		hb, err := hex.DecodeString(step.Root)
-		if err != nil || len(hb) != 32 {
-			continue
+	for _, step := range rec.AllSteps() {
+		h, err := decodeStepRoot(step.Root)
+		if err != nil {
+			return fmt.Errorf("%w: step %d (%s)", err, step.N, step.Name)
 		}
-		var h vfs.Hash
-		copy(h[:], hb)
 		if err := vfs.Verify(context.Background(), store, vfs.Snapshot{Root: h}); err != nil {
 			return ErrMissingObject
 		}
@@ -337,14 +335,13 @@ func checkRun(store vfs.Store, rec Recording) error {
 
 // needed returns the sorted hashes of every object a run needs: its step trees and its CAS-spilled effect values.
 func (r archiveRun) needed(store vfs.Store) ([]vfs.Hash, error) {
-	var snaps []vfs.Snapshot
-	for _, step := range r.rec.Steps {
-		hb, err := hex.DecodeString(step.Root)
-		if err != nil || len(hb) != 32 {
-			continue
+	steps := r.rec.AllSteps()
+	snaps := make([]vfs.Snapshot, 0, len(steps))
+	for _, step := range steps {
+		h, err := decodeStepRoot(step.Root)
+		if err != nil {
+			return nil, fmt.Errorf("%w: step %d (%s)", err, step.N, step.Name)
 		}
-		var h vfs.Hash
-		copy(h[:], hb)
 		snaps = append(snaps, vfs.Snapshot{Root: h})
 	}
 	reachable, err := vfs.Reachable(context.Background(), store, snaps)

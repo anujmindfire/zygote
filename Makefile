@@ -21,7 +21,7 @@ test:
 
 test-unit:
 	@echo "==> Running fast unit tests..."
-	@go test -race -cover ./cmd/zyg ./harness/... ./journal/... ./mcp/... ./pkg/... ./source/... ./trace/... ./vfs/...
+	@go test -race -cover ./cmd/zyg ./harness/... ./journal/... ./mcp/... ./internal/... ./source/... ./trace/... ./vfs/...
 
 test-e2e:
 	@echo "==> Running CLI, client & conformance integration tests..."

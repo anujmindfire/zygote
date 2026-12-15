@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/mindfire/zygote/trace"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/trace"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 func TestCanonicalizeManifest(t *testing.T) {
@@ -200,32 +200,44 @@ func TestBundleSignAndVerify(t *testing.T) {
 		t.Fatalf("expected signature preserved even when unverified")
 	}
 
-	// 3. Verify with wrong public key
+	// 3. Verify with wrong public key (store must remain empty)
 	wrongPub, _, _ := trace.GenerateKeyPair()
-	_, err = trace.ImportVerifiedFile(bundlePath, vfs.NewMemStore(), wrongPub)
+	wrongStore := vfs.NewMemStore()
+	_, err = trace.ImportVerifiedFile(bundlePath, wrongStore, wrongPub)
 	if err != trace.ErrInvalidSignature {
 		t.Fatalf("expected ErrInvalidSignature, got %v", err)
 	}
+	if objs, _ := wrongStore.Objects(); len(objs) != 0 {
+		t.Fatalf("expected 0 objects stored after invalid signature, got %d", len(objs))
+	}
 
-	// 4. Verify unsigned bundle with public key returns ErrNoSignature
+	// 4. Verify unsigned bundle with public key returns ErrNoSignature (store must remain empty)
 	unsignedPath := filepath.Join(tmpDir, "unsigned_run.zip")
 	if err := trace.ExportFile(unsignedPath, store, rec); err != nil {
 		t.Fatalf("ExportFile failed: %v", err)
 	}
-	_, err = trace.ImportVerifiedFile(unsignedPath, vfs.NewMemStore(), pub)
+	unsignedStore := vfs.NewMemStore()
+	_, err = trace.ImportVerifiedFile(unsignedPath, unsignedStore, pub)
 	if err != trace.ErrNoSignature {
 		t.Fatalf("expected ErrNoSignature, got %v", err)
 	}
+	if objs, _ := unsignedStore.Objects(); len(objs) != 0 {
+		t.Fatalf("expected 0 objects stored after missing signature, got %d", len(objs))
+	}
 
-	// 5. Tampered bundle: modify trace.json in zip
+	// 5. Tampered bundle: modify trace.json in zip (store must remain empty)
 	tamperedPath := filepath.Join(tmpDir, "tampered_run.zip")
 	tamperZip(t, bundlePath, tamperedPath, "trace.json", func(data []byte) []byte {
 		return bytes.Replace(data, []byte("signed-test"), []byte("hacked-test"), 1)
 	})
 
-	_, err = trace.ImportVerifiedFile(tamperedPath, vfs.NewMemStore(), pub)
+	tamperedStore := vfs.NewMemStore()
+	_, err = trace.ImportVerifiedFile(tamperedPath, tamperedStore, pub)
 	if err != trace.ErrInvalidSignature {
 		t.Fatalf("expected ErrInvalidSignature on tampered manifest, got %v", err)
+	}
+	if objs, _ := tamperedStore.Objects(); len(objs) != 0 {
+		t.Fatalf("expected 0 objects stored after tampered manifest signature failure, got %d", len(objs))
 	}
 }
 

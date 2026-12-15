@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mindfire/zygote/harness"
+	"github.com/mindfire-test/zygote/harness"
 )
 
 type mockHandler struct {

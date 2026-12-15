@@ -8,10 +8,10 @@ import (
 	"os/exec"
 	"time"
 
-	"github.com/mindfire/zygote/harness"
-	"github.com/mindfire/zygote/journal"
-	"github.com/mindfire/zygote/trace"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/harness"
+	"github.com/mindfire-test/zygote/journal"
+	"github.com/mindfire-test/zygote/trace"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 const (

@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mindfire/zygote/journal"
+	"github.com/mindfire-test/zygote/journal"
 )
 
 const (

@@ -18,11 +18,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mindfire/zygote/journal"
-	"github.com/mindfire/zygote/source"
-	"github.com/mindfire/zygote/source/localdir"
-	"github.com/mindfire/zygote/trace"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/journal"
+	"github.com/mindfire-test/zygote/source"
+	"github.com/mindfire-test/zygote/source/localdir"
+	"github.com/mindfire-test/zygote/trace"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 const testToken = "tok-SECRET-123"

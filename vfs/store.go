@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mindfire/zygote/pkg/compress"
+	"github.com/mindfire-test/zygote/internal/compress"
 	"lukechampine.com/blake3"
 )
 
@@ -76,6 +76,21 @@ func (s *MemStore) Delete(h Hash) error {
 
 	delete(s.objects, h)
 	return nil
+}
+
+func (s *MemStore) deleteIfOlderThan(h Hash, cutoff time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	obj, ok := s.objects[h]
+	if !ok {
+		return false, nil
+	}
+	if !cutoff.IsZero() && !obj.modTime.Before(cutoff) {
+		return false, nil
+	}
+	delete(s.objects, h)
+	return true, nil
 }
 
 // Objects returns all object hashes stored in the MemStore.
@@ -242,6 +257,10 @@ func (s *DiskStore) Delete(h Hash) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	return s.deleteLocked(h)
+}
+
+func (s *DiskStore) deleteLocked(h Hash) error {
 	hexHash := hex.EncodeToString(h[:])
 	dir := filepath.Join(s.root, hexHash[:2])
 	path := filepath.Join(dir, hexHash[2:])
@@ -253,6 +272,30 @@ func (s *DiskStore) Delete(h Hash) error {
 	// Attempt to remove empty fan-out directory (ignored if non-empty)
 	_ = os.Remove(dir)
 	return nil
+}
+
+func (s *DiskStore) deleteIfOlderThan(h Hash, cutoff time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !cutoff.IsZero() {
+		hexHash := hex.EncodeToString(h[:])
+		path := filepath.Join(s.root, hexHash[:2], hexHash[2:])
+		fi, err := os.Stat(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return false, err
+		}
+		if !fi.ModTime().Before(cutoff) {
+			return false, nil
+		}
+	}
+	if err := s.deleteLocked(h); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Objects returns all valid object hashes stored in the DiskStore.

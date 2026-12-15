@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/mindfire/zygote/pkg/redact"
+	"github.com/mindfire-test/zygote/internal/redact"
 )
 
 func TestEngineRedact(t *testing.T) {

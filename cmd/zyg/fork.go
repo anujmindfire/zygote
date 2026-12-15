@@ -5,8 +5,8 @@ import (
 	"encoding/hex"
 	"strconv"
 
-	"github.com/mindfire/zygote/source/localdir"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/source/localdir"
+	"github.com/mindfire-test/zygote/vfs"
 	"github.com/spf13/cobra"
 )
 

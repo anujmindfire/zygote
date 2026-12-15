@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/mindfire/zygote/trace"
+	"github.com/mindfire-test/zygote/trace"
 	"github.com/spf13/cobra"
 )
 

@@ -5,8 +5,8 @@
 **The flight recorder for AI agents.**
 Record any agent run, replay it exactly, fork it at the step where it went wrong.
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/mindfire/zygote.svg)](https://pkg.go.dev/github.com/mindfire/zygote)
-[![Go Report Card](https://goreportcard.com/badge/github.com/mindfire/zygote)](https://goreportcard.com/report/github.com/mindfire/zygote)
+[![Go Reference](https://pkg.go.dev/badge/github.com/mindfire-test/zygote.svg)](https://pkg.go.dev/github.com/mindfire-test/zygote)
+[![Go Report Card](https://goreportcard.com/badge/github.com/mindfire-test/zygote)](https://goreportcard.com/report/github.com/mindfire-test/zygote)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 ![Go 1.24+](https://img.shields.io/badge/go-1.24%2B-00ADD8.svg)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)
@@ -95,13 +95,13 @@ err := myAgent(replay)   // same code, zero model calls, no network
 ## Install
 
 ```bash
-go get github.com/mindfire/zygote
+go get github.com/mindfire-test/zygote
 ```
 
 Or run the end-to-end demonstration without installing anything:
 
 ```bash
-git clone https://github.com/mindfire/zygote && cd zygote
+git clone https://github.com/mindfire-test/zygote && cd zygote
 go test -race ./...
 go run ./cmd/zygdemo
 ```
@@ -305,7 +305,7 @@ the project — see [DESIGN.md](DESIGN.md) for why.
 |---|---|
 | [SRS.md](SRS.md) | Full requirements specification: object model, interfaces, 78 FRs and 38 NFRs, verification plan, risks |
 | [DESIGN.md](DESIGN.md) | Why this project exists, how it is positioned, and what would kill it |
-| [pkg.go.dev](https://pkg.go.dev/github.com/mindfire/zygote) | API reference |
+| [pkg.go.dev](https://pkg.go.dev/github.com/mindfire-test/zygote) | API reference |
 
 ## Contributing
 

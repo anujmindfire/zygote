@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mindfire/zygote/journal"
+	"github.com/mindfire-test/zygote/journal"
 )
 
 func TestRecord(t *testing.T) {

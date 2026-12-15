@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mindfire/zygote/source"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/source"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 // ErrPathEscape indicates traversal.

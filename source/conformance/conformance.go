@@ -13,7 +13,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/mindfire/zygote/source"
+	"github.com/mindfire-test/zygote/source"
 )
 
 // Options specifies configuration parameters for the adapter under test.

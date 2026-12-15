@@ -5,7 +5,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/mindfire/zygote/harness"
+	"github.com/mindfire-test/zygote/harness"
 )
 
 type dummyHandler struct{}

@@ -1,6 +1,6 @@
 # Zygote Threat Model (SRS NFR-4.7)
 
-**Scope:** Zygote flight recorder library (`vfs`, `journal`, `trace`, `harness`, `mcp`, `pkg/redact`), CLI (`zyg`), and runtime adapters (`source/*`).  
+**Scope:** Zygote flight recorder library (`vfs`, `journal`, `trace`, `harness`, `mcp`, `internal/redact`), CLI (`zyg`), and runtime adapters (`source/*`).  
 **Review Cadence:** Reviewed on every minor release (`0.x`, `1.x`).
 
 ---
@@ -21,7 +21,7 @@ Because `run.zip` bundles are designed to be attached to bug reports and CI arti
 
 **Defenses:**
 
-- **Record-Time Secret Scanning (FR-9.1):** Embedded `gitleaks` ruleset (`pkg/redact/rules.toml`) scans every file and effect value prior to export.
+- **Record-Time Secret Scanning (FR-9.1):** Embedded `gitleaks` ruleset (`internal/redact/rules.toml`) scans every file and effect value prior to export.
 - **Fail-Closed Export (FR-9.5):** A secret match without an explicit `.zygote/redact.yaml` policy blocks export rather than emitting the credential.
 - **Repository Redaction Policy & Digest-Only Retention (FR-9.2, FR-9.3):** Excludes sensitive paths/effect categories or replaces effect payloads with cryptographic digests.
 - **Post-Processing (`zyg redact`, FR-9.4):** Strips sensitive content from an existing bundle and cryptographically re-derives all tree/step hashes.

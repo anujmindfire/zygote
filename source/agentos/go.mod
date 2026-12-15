@@ -1,8 +1,8 @@
-module github.com/mindfire/zygote/source/agentos
+module github.com/mindfire-test/zygote/source/agentos
 
-go 1.25.14
+go 1.26.10
 
-require github.com/mindfire/zygote v0.0.0
+require github.com/mindfire-test/zygote v0.1.0
 
 require (
 	filippo.io/age v1.3.2 // indirect
@@ -15,5 +15,3 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	lukechampine.com/blake3 v1.4.1 // indirect
 )
-
-replace github.com/mindfire/zygote => ../..

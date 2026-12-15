@@ -1,10 +1,10 @@
-module github.com/mindfire/zygote/source/daytona
+module github.com/mindfire-test/zygote/source/daytona
 
 go 1.26.10
 
 require (
 	github.com/daytona/clients/sdk-go v0.227.3
-	github.com/mindfire/zygote v0.0.0
+	github.com/mindfire-test/zygote v0.1.0
 )
 
 require (
@@ -53,5 +53,3 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 	lukechampine.com/blake3 v1.4.1 // indirect
 )
-
-replace github.com/mindfire/zygote => ../..

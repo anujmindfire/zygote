@@ -14,9 +14,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mindfire/zygote/mcp"
-	"github.com/mindfire/zygote/trace"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/mcp"
+	"github.com/mindfire-test/zygote/trace"
+	"github.com/mindfire-test/zygote/vfs"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

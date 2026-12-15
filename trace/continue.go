@@ -7,8 +7,8 @@ import (
 	"maps"
 	"strconv"
 
-	"github.com/mindfire/zygote/journal"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/journal"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 // Metadata keys recorded on bundles produced by partial replay with live continuation (FR-5.10).

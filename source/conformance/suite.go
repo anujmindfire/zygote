@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mindfire/zygote/source"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/source"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 // TestLoadAndApplyRoundTrip verifies Load reads existing files into World and Apply writes mutations back.

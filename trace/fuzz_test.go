@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 // FuzzImportZip ensures the bundle zip reader never panics on arbitrary or hostile bytes (SRS §11.1).

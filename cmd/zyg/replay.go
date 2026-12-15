@@ -1,4 +1,3 @@
-// Package main provides the CLI for Zygote.
 package main
 
 import (
@@ -12,8 +11,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mindfire/zygote/journal"
-	"github.com/mindfire/zygote/trace"
+	"github.com/mindfire-test/zygote/journal"
+	"github.com/mindfire-test/zygote/trace"
 )
 
 type replayOptions struct {
