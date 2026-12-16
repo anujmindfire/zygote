@@ -1,3 +1,4 @@
+// Package main provides the CLI for Zygote.
 package main
 
 import (
@@ -5,7 +6,5 @@ import (
 )
 
 func main() {
-	if err := rootCmd.Execute(); err != nil {
-		os.Exit(1)
-	}
+	os.Exit(execute(os.Args[1:], os.Stdout, os.Stderr))
 }

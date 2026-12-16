@@ -12,8 +12,8 @@ import (
 	sdk "github.com/daytona/clients/sdk-go/pkg/daytona"
 	"github.com/daytona/clients/sdk-go/pkg/types"
 
-	"github.com/mindfire/zygote/source"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/source"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 // ErrPathEscape indicates traversal.
@@ -172,7 +172,7 @@ func parseMode(s string) uint32 {
 	if err != nil {
 		return 0644
 	}
-	return uint32(m) & 0777 //nolint:gosec
+	return uint32(m) & 0777 //nolint:gosec // masked to 9 POSIX permission bits
 }
 
 func (a *Adapter) target(rel string) (string, error) {

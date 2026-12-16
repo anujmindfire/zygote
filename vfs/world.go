@@ -62,14 +62,7 @@ func isValidPath(p string) bool {
 }
 
 func (w *World) loadTree(h Hash) (Tree, error) {
-	if h == EmptyTreeHash {
-		return Tree{}, nil
-	}
-	b, ok := w.store.Get(h)
-	if !ok {
-		return nil, ErrNotFound
-	}
-	return DecodeTree(b)
+	return loadTree(w.store, h)
 }
 
 func (w *World) saveTree(t Tree) (Hash, error) {
@@ -328,7 +321,7 @@ func (w *World) ReadDir(name string) ([]fs.DirEntry, error) {
 		return nil, &fs.PathError{Op: "readdir", Path: name, Err: err}
 	}
 
-	var res []fs.DirEntry
+	res := make([]fs.DirEntry, 0, len(t))
 	for _, e := range t {
 		res = append(res, &dirEntry{entry: e})
 	}
@@ -358,11 +351,11 @@ type regFile struct {
 
 func (f *regFile) Stat() (fs.FileInfo, error) { return &fileInfo{entry: f.entry}, nil }
 func (f *regFile) Read(b []byte) (int, error) {
-	if f.off >= int64(len(f.data)) { //nolint:gosec
+	if f.off >= int64(len(f.data)) { //nolint:gosec // offset and slice length are bounded in-memory byte counts
 		return 0, io.EOF
 	}
 	n := copy(b, f.data[f.off:])
-	f.off += int64(n) //nolint:gosec
+	f.off += int64(n) //nolint:gosec // n is bounded by len(b)
 	return n, nil
 }
 func (f *regFile) Close() error { return nil }
@@ -395,7 +388,7 @@ func (d *dirFile) ReadDir(n int) ([]fs.DirEntry, error) {
 	if n > 0 && d.off+n < end {
 		end = d.off + n
 	}
-	var res []fs.DirEntry
+	res := make([]fs.DirEntry, 0, end-d.off)
 	for _, e := range t[d.off:end] {
 		res = append(res, &dirEntry{entry: e})
 	}

@@ -17,25 +17,37 @@ git commit -s -m "feat(vfs): add amazing feature"
 ## Local Development Setup
 
 To build and test zygote locally, you will need:
-- Go 1.24 or later
+- Go 1.26.10 or later
 - `make`
-- `pre-commit` (Install via `brew install pre-commit` or `pip install pre-commit`)
+- `pre-commit` (Install via `brew install pre-commit` or `pip install pre-commit`) or `lefthook` (`make hooks`)
 - `golangci-lint` (Install via `brew install golangci-lint`)
 
 ### 1. Clone and Install Hooks
-Once you have cloned the repository, install the pre-commit hooks. These hooks automatically enforce formatting, trailing whitespaces, and Apache-2.0 license headers.
+Once you have cloned the repository, install the git hooks. These hooks enforce formatting (`gofmt`), trailing whitespace, end-of-file newlines, YAML syntax, Conventional Commits, and DCO sign-off.
+
+Using `pre-commit` (`.pre-commit-config.yaml` sets `default_install_hook_types: [pre-commit, commit-msg]`):
 
 ```bash
 pre-commit install
+# Or explicitly install both hook stages:
+pre-commit install --hook-type pre-commit --hook-type commit-msg
+```
+
+Or using `lefthook`:
+
+```bash
+make hooks
 ```
 
 ### 2. Makefile Commands
 We use a standardized `Makefile` to orchestrate builds and tests.
 - `make build`: Compiles the `zyg` CLI binary to `bin/zyg`.
-- `make test`: Runs all unit tests with the race detector and coverage.
-- `make lint`: Runs `golangci-lint` to check for code quality and security issues.
-- `make check`: Runs both lint and test.
-- `make all`: Runs check and build.
+- `make test`: Runs all root and adapter module tests (including the `spec/conformance` suite) with `-race` and coverage.
+- `make lint`: Runs `go vet` and `golangci-lint` across the root module and all adapter modules (`source/agentos`, `source/e2b`, `source/daytona`, `source/oci`).
+- `make coverage`: Verifies aggregate statement coverage meets the minimum threshold (`MIN_COVERAGE`, default `70%`).
+- `make conformance`: Runs only the `spec/conformance` test suite.
+- `make check`: Runs `lint`, `test` (including conformance tests), and the end-to-end TTFV walkthrough (`scripts/ttfv_test.sh`).
+- `make all`: Runs `check` and `build`.
 
 Before opening a pull request, please ensure that `make all` passes locally without any errors!
 

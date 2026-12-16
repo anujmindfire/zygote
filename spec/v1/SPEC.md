@@ -1,9 +1,9 @@
 # zygote Format Specification — v1
 
-**Document Status:** Standard (M4)  
-**Version:** 1.0.0  
-**License:** CC-BY-4.0  
-**Date:** 2026-11-16  
+**Document Status:** Standard (M4)
+**Version:** 1.0.0
+**License:** CC-BY-4.0
+**Date:** 2026-11-16
 
 ---
 
@@ -174,7 +174,25 @@ The manifest is written to `trace.json` within each run recording and bundle.
           "key": { "type": "string" },
           "value": {
             "type": "string",
-            "description": "Standard Base64-encoded byte payload"
+            "description": "Standard Base64-encoded byte payload (omitted when stored out-of-line via value_ref)"
+          },
+          "value_ref": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Optional 64-character lowercase hex BLAKE3 hash referencing the raw payload blob in objects/"
+          },
+          "value_size": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Uncompressed byte length of the payload referenced by value_ref"
+          },
+          "chunks": {
+            "type": "array",
+            "description": "Optional streaming chunk boundaries encoded as positive integer byte lengths partitioning the decoded payload (raw bytes after Base64-decoding value or reading value_ref); the sum of all lengths must equal the total payload byte length",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
           }
         }
       }
@@ -275,6 +293,7 @@ Interception boundary for non-deterministic external calls (LLM completions, ran
   }
   ```
 - **Semantics:**
+  - **Actor Alias:** `thread_id` is an accepted alias for `actor`. If both `actor` and `thread_id` are non-empty, `actor` takes precedence.
   - **On Record:** Agent invokes external effect, sends value to harness. Harness appends to per-actor journal stream and global interleaving schedule, returning the value.
   - **On Replay:** Agent calls harness with `op`, `key`, and optional `actor`. In `SchedulerStrict` (default), harness coordinates requests via the recorded interleaving schedule, waiting for the designated actor's turn. If matching, harness returns recorded `value` (the external function is **never invoked**). If mismatched or exhausted, harness aborts and triggers divergence.
 
@@ -285,6 +304,7 @@ Marks a logical checkpoint boundary and compares or captures world state.
   {
     "name": "plan_phase",
     "actor": "worker-1",
+    "thread_id": "optional-alias-for-actor",
     "parent_id": 0
   }
   ```
@@ -297,16 +317,17 @@ Marks a logical checkpoint boundary and compares or captures world state.
   }
   ```
 - **Semantics:**
+  - **Actor Alias:** `thread_id` is an accepted alias for `actor`. If both `actor` and `thread_id` are non-empty, `actor` takes precedence.
   - **On Record:** Harness snapshots the current Virtual File System root hash, captures step boundary, and records optional actor attribution and hierarchical parent step ID (FR-3.10).
   - **On Replay:** Harness compares the replayed root hash, actor, and parent ID against the recorded step boundary. If unequal, triggers `world-mismatch` or `step-mismatch`.
 
-### 5.1 Multi-Actor Concurrency & Interleaving Model (OD-4, §8.6)
+### 5.3 Multi-Actor Concurrency & Interleaving Model (OD-4, §8.6)
 In multi-agent and multi-threaded agent systems, concurrent actors submit non-deterministic effects in interleaved order:
 1. **Per-Actor Streams:** Each actor's effects form an independent, ordered sequence with `actor_seq` (0, 1, 2...).
 2. **Recorded Interleaving Schedule:** The global effect log preserves the exact interleaving order `seq` (0, 1, 2...).
-3. **Deterministic Replay Scheduler:** When multiple actors issue concurrent requests during replay, the scheduler substitutes effects according to the recorded interleaving schedule, ensuring deterministic replay regardless of thread timing variations.
+3. **Deterministic Replay Scheduler:** The harness server dispatches incoming requests into per-actor FIFO queues so that waiting for one actor's scheduled turn in `SchedulerStrict` never blocks reading requests from other actors. Concurrent actors whose requests arrive out of order across threads are serialized into the recorded interleaving schedule, provided each actor submits its own requests in order and actors do not deadlock on external synchronization outside the harness.
 
-### 5.2 What-If Replay with Effect Substitution (FR-5.7)
+### 5.4 What-If Replay with Effect Substitution (FR-5.7)
 What-if replay allows evaluating alternate agent behavior by substituting an effect value in memory (`zyg replay <bundle> --substitute <seq>=<file>`):
 1. **In-Memory Only:** The substitution occurs strictly in memory during replay. The original bundle archive and storage objects are never mutated (PR-2).
 2. **Streaming Chunk Invalidation:** If the original effect had streaming chunks (FR-2.8), they are cleared for the substituted value.
@@ -315,7 +336,13 @@ What-if replay allows evaluating alternate agent behavior by substituting an eff
 
 ---
 
-## 6. Divergence Taxonomy & Semantics
+## 6. Divergence Taxonomy & Verification Semantics
+
+### 6.1 Definition of Match
+A replay produces a **`match`** verdict if and only if all of the following hold:
+1. **Effect equivalence:** Every effect requested during replay matches the recorded `(op, key)` (and actor interleaving schedule) without exhausting the effect log.
+2. **Step & world equivalence:** Every recorded step is reached in order with matching step `name`, `root` world hash, `actor`, and `parent_id`.
+3. **Completeness & clean exit:** The agent exits cleanly (exit status `0`) and **every** step in the recording has been verified. An agent that exits early after fewer steps than recorded does **not** match and fails with `step-mismatch`.
 
 When replaying a run, Zygote checks both the effect sequence and world state snapshots. Any deviation is reported at the exact first step of divergence with one of the following canonical classifications:
 
@@ -323,10 +350,55 @@ When replaying a run, Zygote checks both the effect sequence and world state sna
 |---|---|---|---|
 | `effect-mismatch` | `effect-mismatch` | Different `op` or `key` requested at position | Prompt template or tool parameters modified |
 | `world-mismatch` | `world-mismatch` | Identical effects, but resulting world hash differs | Agent code or business logic modified |
-| `step-mismatch` | `step-mismatch` | Next step name differs from recording | Agent control flow or loop logic changed |
+| `step-mismatch` | `step-mismatch` | Next step name differs from recording, or replay ended before all recorded steps ran | Agent control flow, loop logic, or early exit changed |
 | `exhausted` | `exhausted` | Agent requested more effects than recorded | Agent is performing additional work |
 | `missing-object` | `missing-object` | Required blob or tree missing from bundle | Truncated, tampered, or over-redacted bundle |
 | `uninstrumented` | `uninstrumented` | Divergence with no corresponding code change | Uninstrumented source of non-determinism |
+
+### 6.2 CLI Exit Codes
+`zyg replay` and `zyg verify` use the following exit codes (in corpus mode with mixed results, the highest exit code wins):
+
+| Exit Code | Meaning |
+|---|---|
+| `0` | **Match:** Every recorded step matched (or, in `zyg verify --corpus`, every recording matched or matched an approval). |
+| `1` | **Diverged:** An unapproved divergence was detected during replay. |
+| `2` | **Invalid input or bundle:** Bundle is unreadable, corrupt, undecryptable, missing `trace.json`, fails Ed25519 signature verification, exceeds resource limits, or an empty corpus / invalid flag combination was provided. |
+| `3` | **Harness or runtime error:** Missing required `--agent`, agent failed to start or exited non-zero, stdio harness protocol error, per-recording timeout, or unreadable corpus / invalid approvals file. |
+
+### 6.3 Machine-Readable JSON Output (`--json`)
+When `zyg replay --json` is enabled, **every** exit path emits a single JSON object on `stdout`:
+
+- **Match (exit `0`):**
+  ```json
+  {
+    "status": "match",
+    "substitution": { "seq": 0, "bytes": 12 }
+  }
+  ```
+  (`substitution` is omitted when `--substitute` is not used.)
+
+- **Diverged (exit `1`):**
+  ```json
+  {
+    "status": "diverged",
+    "class": "world-mismatch",
+    "step": 2,
+    "message": "world hash mismatch at step 2 (\"patch\")",
+    "diff": [
+      { "kind": "modified", "path": "src/fetch.go" }
+    ],
+    "substitution": { "seq": 0, "bytes": 12 }
+  }
+  ```
+  (`diff` and `substitution` are omitted when empty/unused.)
+
+- **Error (exit `2` or `3`):**
+  ```json
+  {
+    "status": "error",
+    "message": "human-readable error description"
+  }
+  ```
 
 ---
 

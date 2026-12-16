@@ -14,17 +14,19 @@ import (
 	"os"
 	"path"
 	"strings"
+	"time"
 
-	"github.com/mindfire/zygote/source"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/source"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 const (
-	defaultAPIURL     = "https://api.e2b.app"
-	defaultSandboxURL = "https://sandbox.e2b.app"
-	envdPort          = "49983"
-	errBodyLimit      = 4096
-	defaultFileMode   = 0o644
+	defaultAPIURL      = "https://api.e2b.app"
+	defaultSandboxURL  = "https://sandbox.e2b.app"
+	envdPort           = "49983"
+	defaultHTTPTimeout = 5 * time.Minute
+	errBodyLimit       = 4096
+	defaultFileMode    = 0o644
 )
 
 const (
@@ -97,7 +99,7 @@ type dirEntry struct {
 func New(ctx context.Context, sandboxID, root string, opts ...Option) (*Adapter, error) {
 	apiKey := os.Getenv("E2B_API_KEY")
 	if apiKey == "" {
-		return nil, fmt.Errorf("e2b: E2B_API_KEY is not set")
+		return nil, errors.New("e2b: E2B_API_KEY is not set")
 	}
 
 	a := &Adapter{
@@ -106,7 +108,7 @@ func New(ctx context.Context, sandboxID, root string, opts ...Option) (*Adapter,
 		ExcludeGlobs: []string{".git", "node_modules", "__pycache__", "build", "dist"},
 		APIURL:       defaultAPIURL,
 		SandboxURL:   defaultSandboxURL,
-		Client:       &http.Client{},
+		Client:       &http.Client{Timeout: defaultHTTPTimeout},
 		sandboxID:    sandboxID,
 	}
 	for _, opt := range opts {
@@ -270,7 +272,7 @@ func entryMode(e dirEntry) (uint32, error) {
 	if m < 0 || m > 0o7777 {
 		return 0, fmt.Errorf("e2b: invalid mode for %s: %d", e.Name, m)
 	}
-	return uint32(m) & 0o777, nil //nolint:gosec
+	return uint32(m) & 0o777, nil //nolint:gosec // m is validated within [0, 0o7777]
 }
 
 func (a *Adapter) walk(ctx context.Context, w *vfs.World, dir, rel string) error {

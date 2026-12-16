@@ -1,22 +1,33 @@
 name: CI
 on:
   push:
-    branches: [ main ]
+    branches: [ main, development ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, development ]
 jobs:
+  commit-lint:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check Conventional Commits and DCO sign-off
+        run: |
+          tmpfile=$(mktemp)
+          trap 'rm -f "$tmpfile"' EXIT
+          for commit in $(git rev-list --no-merges ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}); do
+            git log -1 --format=%B "$commit" > "$tmpfile"
+            echo "Checking commit $commit..."
+            bash scripts/hooks/commit-msg.sh "$tmpfile"
+          done
   bench:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25.14'
-      - name: Cache modules
-        uses: actions/cache@v4
-        with:
-          path: ~/go/pkg/mod
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
+          go-version: '1.26.12'
       - name: Run bundle import benchmark
         run: make bench
   check:
@@ -25,24 +36,71 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25.14'
-      - name: Install golangci-lint
+          go-version: '1.26.12'
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.9.0
+      - name: Ensure golangci-lint is on PATH
         run: |
-          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
-          echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
+          if ! command -v golangci-lint >/dev/null 2>&1; then
+            lint_bin=$(find "$HOME" -maxdepth 2 -name golangci-lint -type f 2>/dev/null | head -n 1)
+            if [ -n "$lint_bin" ]; then
+              echo "$(dirname "$lint_bin")" >> "$GITHUB_PATH"
+            fi
+          fi
       - name: Run pre-commit hooks
         uses: pre-commit/action@v3.0.1
-      - name: Cache modules
-        uses: actions/cache@v4
-        with:
-          path: ~/go/pkg/mod
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
+      - name: Verify go.mod and go.sum are tidy
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
       - name: Run Makefile Check
         run: make check
+      - name: Enforce coverage threshold
+        run: make coverage
       - name: Run air-gap replay test (NFR-4.5)
-        run: go test -v -race -run TestReplayAirGapZeroNetwork ./cmd/zyg
+        run: go test -v -race -run TestReplayAirGapZeroNetwork ./cmd/zyg/test
       - name: Run govulncheck
         uses: golang/govulncheck-action@v1
         with:
-          go-version-input: '1.26.8'
+          go-version-input: '1.26.12'
           go-package: ./...
+  release-dry-run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Verify GoReleaser snapshot build
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          version: v2.8.2
+          args: release --snapshot --clean --skip=publish
+  clients:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Test Python client
+        working-directory: clients/python
+        run: python3 -m unittest discover -s tests -v
+      - name: Build and test TypeScript client
+        working-directory: clients/typescript
+        run: |
+          npm install
+          npm run build
+          npm test
+      - name: Run cross-language client parity tests
+        run: go test -v -race ./clients/test/...

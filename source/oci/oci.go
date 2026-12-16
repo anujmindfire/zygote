@@ -15,15 +15,17 @@ import (
 	"os"
 	"path"
 	"strings"
+	"time"
 
-	"github.com/mindfire/zygote/source"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/source"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 const (
-	defaultHost  = "unix:///var/run/docker.sock"
-	unixBaseURL  = "http://docker"
-	maxErrorBody = 4096
+	defaultHost        = "unix:///var/run/docker.sock"
+	unixBaseURL        = "http://docker"
+	maxErrorBody       = 4096
+	defaultHTTPTimeout = 5 * time.Minute
 )
 
 // ErrPathEscape indicates traversal.
@@ -85,7 +87,7 @@ func New(ctx context.Context, containerID, root string, opts ...Option) (*Adapte
 	}
 
 	if a.client == nil && a.baseURL != "" {
-		a.client = http.DefaultClient
+		a.client = &http.Client{Timeout: defaultHTTPTimeout}
 	}
 	if a.client == nil || a.baseURL == "" {
 		c, b, err := connect(resolveHost())
@@ -138,12 +140,12 @@ func connect(host string) (*http.Client, string, error) {
 				return d.DialContext(ctx, "unix", sock)
 			},
 		}
-		return &http.Client{Transport: transport}, unixBaseURL, nil
+		return &http.Client{Transport: transport, Timeout: defaultHTTPTimeout}, unixBaseURL, nil
 	case "tcp":
 		if u.Host == "" {
 			return nil, "", fmt.Errorf("oci: invalid DOCKER_HOST %q: missing host", host)
 		}
-		return &http.Client{}, "http://" + u.Host, nil
+		return &http.Client{Timeout: defaultHTTPTimeout}, "http://" + u.Host, nil
 	default:
 		return nil, "", fmt.Errorf("oci: unsupported DOCKER_HOST scheme %q", u.Scheme)
 	}
@@ -166,7 +168,7 @@ func (a *Adapter) request(ctx context.Context, method, endpoint string, query ur
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, body) //nolint:gosec
+	req, err := http.NewRequestWithContext(ctx, method, target, body) //nolint:gosec // target is constructed from adapter baseURL and fixed Docker Engine API endpoints
 	if err != nil {
 		return nil, fmt.Errorf("oci: building request: %w", err)
 	}
@@ -174,7 +176,7 @@ func (a *Adapter) request(ctx context.Context, method, endpoint string, query ur
 		req.Header.Set("Content-Type", contentType)
 	}
 
-	resp, err := a.client.Do(req) //nolint:gosec
+	resp, err := a.client.Do(req) //nolint:gosec // communicates with configured Docker Engine daemon socket/endpoint
 	if err != nil {
 		return nil, fmt.Errorf("oci: %s %s: %w", method, endpoint, err)
 	}

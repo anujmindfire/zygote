@@ -3,18 +3,23 @@ package trace
 import (
 	"cmp"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
-	"github.com/mindfire/zygote/journal"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/journal"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 // RunRecorder orchestrates the agent's live filesystem (World) and its
 // nondeterministic effects (Journal), allowing discrete Steps to be captured.
+// All exported methods are safe for concurrent use by multiple goroutines.
 type RunRecorder struct {
+	mu       sync.Mutex
 	store    vfs.Store
 	world    *vfs.World
 	journal  *journal.Recorder
@@ -41,11 +46,15 @@ func Record(store vfs.Store, opts ...Option) *RunRecorder {
 
 // Set stores arbitrary string metadata for the run (e.g. model version, commit).
 func (r *RunRecorder) Set(key, value string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.meta[key] = value
 }
 
 // World returns the live Virtual File System the agent is currently editing.
 func (r *RunRecorder) World() *vfs.World {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.world
 }
 
@@ -75,8 +84,14 @@ func (r *RunRecorder) addStep(name, actor string, metadata map[string]string) *S
 }
 
 func (r *RunRecorder) addStepWithParent(name, actor string, parentID *int, metadata map[string]string) *Step {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.addStepWithParentLocked(name, actor, parentID, metadata)
+}
+
+func (r *RunRecorder) addStepWithParentLocked(name, actor string, parentID *int, metadata map[string]string) *Step {
 	snap := r.world.Snapshot()
-	effs := len(r.journal.Entries())
+	effs := r.journal.Len()
 
 	step := Step{
 		N:        r.stepBase,
@@ -93,15 +108,31 @@ func (r *RunRecorder) addStepWithParent(name, actor string, parentID *int, metad
 	return &step
 }
 
+// LastStep returns the most recently recorded step in O(1) time without rebuilding the step tree or copying the journal.
+func (r *RunRecorder) LastStep() (Step, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.steps) == 0 {
+		return Step{}, false
+	}
+	return r.steps[len(r.steps)-1], true
+}
+
 // Recording returns the finalized manifest of all steps and effects.
 // Steps are structured into a hierarchical step tree (FR-3.10).
 func (r *RunRecorder) Recording() Recording {
+	r.mu.Lock()
+	metaCopy := make(map[string]string, len(r.meta))
+	maps.Copy(metaCopy, r.meta)
+	steps := BuildStepTree(r.steps)
+	r.mu.Unlock()
+
 	return Recording{
 		Version:       1,
 		HashAlgorithm: "blake3",
 		Producer:      "zygote-cli",
-		Meta:          r.meta,
-		Steps:         BuildStepTree(r.steps),
+		Meta:          metaCopy,
+		Steps:         steps,
 		Effects:       r.journal.Entries(),
 	}
 }
@@ -194,6 +225,7 @@ func (r Recording) AllSteps() []Step {
 
 // RunReplayer orchestrates the replay of a run, checking step boundaries against a Bundle.
 type RunReplayer struct {
+	mu       sync.Mutex
 	store    vfs.Store
 	bundle   *Bundle
 	replayer *journal.Replayer
@@ -219,36 +251,7 @@ func Replay(store vfs.Store, bundle *Bundle) (*RunReplayer, error) {
 func ReplayWithSubstitution(store vfs.Store, bundle *Bundle, subst *Substitution) (*RunReplayer, error) {
 	allSteps := bundle.Recording.AllSteps()
 	if len(allSteps) == 0 {
-		return nil, fmt.Errorf("bundle has no steps")
-	}
-
-	effects := bundle.Recording.Effects
-	if subst != nil {
-		if subst.Seq < 0 {
-			return nil, fmt.Errorf("invalid effect sequence %d", subst.Seq)
-		}
-		cloned := make([]journal.Entry, len(effects))
-		found := false
-		for i, e := range effects {
-			e.Value = append([]byte(nil), e.Value...)
-			e.Chunks = append([]int(nil), e.Chunks...)
-			if e.Seq == subst.Seq {
-				if subst.Value == nil {
-					e.Value = []byte{}
-				} else {
-					e.Value = append([]byte(nil), subst.Value...)
-				}
-				e.ValueRef = ""
-				e.ValueSize = 0
-				e.Chunks = nil
-				found = true
-			}
-			cloned[i] = e
-		}
-		if !found {
-			return nil, fmt.Errorf("effect sequence %d not found in recording", subst.Seq)
-		}
-		effects = cloned
+		return nil, errors.New("bundle has no steps")
 	}
 
 	// Initialize the world at the first step
@@ -266,10 +269,17 @@ func ReplayWithSubstitution(store vfs.Store, bundle *Bundle, subst *Substitution
 		return effectValue(store, e)
 	})
 
+	replayer := journal.NewReplayer(bundle.Recording.Effects, resolver)
+	if subst != nil {
+		if err := replayer.Substitute(subst.Seq, subst.Value); err != nil {
+			return nil, err
+		}
+	}
+
 	r := &RunReplayer{
 		store:    store,
 		bundle:   bundle,
-		replayer: journal.NewReplayer(effects, resolver),
+		replayer: replayer,
 		world:    world,
 		allSteps: allSteps,
 		stepIdx:  1, // We start checking from step 1 (step 0 is the init state)
@@ -292,11 +302,15 @@ func (r *RunReplayer) Replayer() *journal.Replayer {
 
 // World returns the current active world being replayed.
 func (r *RunReplayer) World() *vfs.World {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.world
 }
 
 // CheckComplete reports a step-mismatch divergence when the agent ended before replaying every recorded step and effect.
 func (r *RunReplayer) CheckComplete() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	steps := r.allSteps
 	if r.stepIdx < len(steps) {
 		return &journal.DivergenceError{
@@ -329,6 +343,8 @@ func (r *RunReplayer) StepWithActor(name, actor string) (Check, error) {
 // StepWithParent verifies both top-level and nested step world hashes, actor,
 // and parent step ID during replay (FR-3.10).
 func (r *RunReplayer) StepWithParent(name, actor string, parentID *int) (Check, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.stepIdx >= len(r.allSteps) {
 		return Check{}, &journal.DivergenceError{
 			Class:   journal.ClassExhausted,

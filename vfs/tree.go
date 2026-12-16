@@ -2,12 +2,15 @@
 package vfs
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
-	"sort"
+	"slices"
 
 	"lukechampine.com/blake3"
 )
+
+const minTreeEntryBytes = 2 + 1 + 4 + 8 + 32
 
 var (
 	// ErrInvalidTree is returned when decoding a malformed tree byte slice.
@@ -26,11 +29,11 @@ func (t Tree) Encode() []byte {
 	}
 
 	b := make([]byte, size)
-	binary.BigEndian.PutUint32(b[0:4], uint32(len(t))) //nolint:gosec
+	binary.BigEndian.PutUint32(b[0:4], uint32(len(t))) //nolint:gosec // directory entry count fits uint32
 
 	offset := 4
 	for _, e := range t {
-		nameLen := uint16(len(e.Name)) //nolint:gosec
+		nameLen := uint16(len(e.Name)) //nolint:gosec // path segment length bounded by filesystem limits
 		binary.BigEndian.PutUint16(b[offset:offset+2], nameLen)
 		offset += 2
 
@@ -43,7 +46,7 @@ func (t Tree) Encode() []byte {
 		binary.BigEndian.PutUint32(b[offset:offset+4], e.Mode)
 		offset += 4
 
-		binary.BigEndian.PutUint64(b[offset:offset+8], uint64(e.Size)) //nolint:gosec
+		binary.BigEndian.PutUint64(b[offset:offset+8], uint64(e.Size)) //nolint:gosec // non-negative file size encoded as uint64
 		offset += 8
 
 		copy(b[offset:offset+32], e.Hash[:])
@@ -59,13 +62,18 @@ func DecodeTree(b []byte) (Tree, error) {
 	}
 
 	count := binary.BigEndian.Uint32(b[0:4])
+	maxPossible := (len(b) - 4) / minTreeEntryBytes
+	if int64(count) > int64(maxPossible) {
+		return nil, ErrInvalidTree
+	}
+
 	var t Tree
 	if count > 0 {
 		t = make(Tree, 0, count)
 	}
 
 	offset := 4
-	for i := uint32(0); i < count; i++ { //nolint:gosec
+	for i := uint32(0); i < count; i++ {
 		if offset+2 > len(b) {
 			return nil, ErrInvalidTree
 		}
@@ -86,7 +94,7 @@ func DecodeTree(b []byte) (Tree, error) {
 		mode := binary.BigEndian.Uint32(b[offset : offset+4])
 		offset += 4
 
-		size := binary.BigEndian.Uint64(b[offset : offset+8]) //nolint:gosec
+		size := binary.BigEndian.Uint64(b[offset : offset+8])
 		offset += 8
 
 		var hash Hash
@@ -97,7 +105,7 @@ func DecodeTree(b []byte) (Tree, error) {
 			Name: name,
 			Kind: kind,
 			Mode: mode,
-			Size: int64(size), //nolint:gosec
+			Size: int64(size), //nolint:gosec // file size stored as 64-bit integer
 			Hash: hash,
 		})
 	}
@@ -114,7 +122,7 @@ var EmptyTreeHash = func() Hash {
 
 // Sort sorts the tree entries by name.
 func (t Tree) Sort() {
-	sort.Slice(t, func(i, j int) bool {
-		return t[i].Name < t[j].Name
+	slices.SortFunc(t, func(a, b Entry) int {
+		return cmp.Compare(a.Name, b.Name)
 	})
 }

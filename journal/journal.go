@@ -130,6 +130,13 @@ func cloneChunks(chunks []int) []int {
 	return append([]int(nil), chunks...)
 }
 
+// Len returns the number of recorded effects in O(1) time without copying the log.
+func (r *Recorder) Len() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.entries)
+}
+
 // Entries returns a copy of the recorded effect log.
 func (r *Recorder) Entries() []Entry {
 	r.mu.Lock()
@@ -280,10 +287,19 @@ func (r *Replayer) SetStep(step int) {
 // If the effect had streaming chunks (FR-2.8) or a CAS value_ref (FR-2.9), they are cleared.
 // Returns an error if the sequence number is not found.
 func (r *Replayer) Substitute(seq int, val []byte) error {
+	if seq < 0 {
+		return fmt.Errorf("invalid effect sequence %d", seq)
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	valCopy := append([]byte(nil), val...)
+	var valCopy []byte
+	if val == nil {
+		valCopy = []byte{}
+	} else {
+		valCopy = append([]byte(nil), val...)
+	}
 
 	found := false
 	for i := range r.entries {
@@ -297,7 +313,7 @@ func (r *Replayer) Substitute(seq int, val []byte) error {
 		}
 	}
 	if !found {
-		return fmt.Errorf("effect sequence %d not found in journal", seq)
+		return fmt.Errorf("effect sequence %d not found in recording", seq)
 	}
 
 	for actor, stream := range r.actorStreams {
@@ -505,6 +521,13 @@ func (r *Replayer) value(entry Entry) ([]byte, error) {
 
 func (r *Replayer) missing(msg string) error {
 	return &DivergenceError{Class: ClassMissingObject, Message: msg, Step: r.step}
+}
+
+// Len returns the total number of recorded effects in the replayer's log in O(1) time.
+func (r *Replayer) Len() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.entries)
 }
 
 // Schedule returns the recorded interleaving sequence of actors.

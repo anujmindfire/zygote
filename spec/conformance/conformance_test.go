@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/mindfire/zygote/harness"
-	"github.com/mindfire/zygote/journal"
-	"github.com/mindfire/zygote/trace"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/harness"
+	"github.com/mindfire-test/zygote/journal"
+	"github.com/mindfire-test/zygote/trace"
+	"github.com/mindfire-test/zygote/vfs"
 	"lukechampine.com/blake3"
 )
 
@@ -107,7 +107,7 @@ type BundleExpectation struct {
 
 func TestConformance_Bundles(t *testing.T) {
 	manifestPath := filepath.Join("bundles", "manifest.json")
-	data, err := os.ReadFile(manifestPath)
+	data, err := os.ReadFile(manifestPath) //nolint:gosec // test reads checked-in conformance manifest fixture
 	if err != nil {
 		t.Fatalf("failed to read bundle manifest: %v", err)
 	}
@@ -305,7 +305,11 @@ func TestConformance_StandaloneBundleReader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to open zip: %v", err)
 	}
-	defer zr.Close()
+	defer func() {
+		if err := zr.Close(); err != nil {
+			t.Errorf("failed to close zip: %v", err)
+		}
+	}()
 
 	foundTrace := false
 	objectCount := 0

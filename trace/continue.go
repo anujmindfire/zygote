@@ -2,12 +2,13 @@ package trace
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"strconv"
 
-	"github.com/mindfire/zygote/journal"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/journal"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 // Metadata keys recorded on bundles produced by partial replay with live continuation (FR-5.10).
@@ -34,7 +35,7 @@ type ContinuationRunner struct {
 func ContinueFromStep(store vfs.Store, bundle *Bundle, untilStep int, sourceBundle string) (*ContinuationRunner, error) {
 	allSteps := bundle.Recording.AllSteps()
 	if len(allSteps) == 0 {
-		return nil, fmt.Errorf("bundle has no steps")
+		return nil, errors.New("bundle has no steps")
 	}
 	if untilStep < 0 || untilStep >= len(allSteps) {
 		return nil, fmt.Errorf("continuation step %d out of range [0, %d]", untilStep, len(allSteps)-1)
@@ -94,14 +95,9 @@ func (c *ContinuationRunner) Effect(op, key string, liveFn func() ([]byte, error
 // the runner transitions to live mode immediately after verifying step K.
 func (c *ContinuationRunner) EffectChunks(op, key string, liveFn func() ([]byte, []int, error)) ([]byte, []int, error) {
 	if c.live {
-		val, _, err := c.recorder.RecordEffectChunks(op, key, liveFn)
+		val, chunks, _, err := c.recorder.recordEffectChunksWithActor("", op, key, liveFn)
 		if err != nil {
 			return nil, nil, err
-		}
-		entries := c.recorder.Recorder().Entries()
-		var chunks []int
-		if len(entries) > 0 {
-			chunks = entries[len(entries)-1].Chunks
 		}
 		return val, chunks, nil
 	}
@@ -126,9 +122,9 @@ func (c *ContinuationRunner) Step(name string) (Check, error) {
 	if c.live {
 		c.recorder.Step(name)
 		snap := c.recorder.World().Snapshot()
-		n := len(c.recorder.steps) - 1
+		last, _ := c.recorder.LastStep()
 		return Check{
-			N:        n,
+			N:        last.N,
 			Name:     name,
 			Expected: snap,
 			Actual:   snap,

@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/mindfire/zygote/journal"
-	"github.com/mindfire/zygote/pkg/redact"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/internal/redact"
+	"github.com/mindfire-test/zygote/journal"
+	"github.com/mindfire-test/zygote/vfs"
 	"lukechampine.com/blake3"
 )
 

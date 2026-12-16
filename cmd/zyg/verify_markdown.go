@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,11 +25,11 @@ func markdownMarker(corpus string) string {
 	return "<!-- zyg-verify corpus=" + c + " -->"
 }
 
-// mdText makes untrusted text safe for a table cell or paragraph: it truncates to max characters, flattens control
-// characters and newlines, and escapes pipes, backticks, HTML and @mentions.
-func mdText(s string, limit int) string {
-	if utf8.RuneCountInString(s) > limit {
-		s = string([]rune(s)[:limit]) + "…"
+// mdText makes untrusted text safe for a table cell or paragraph: it truncates to markdownMaxCell characters,
+// flattens control characters and newlines, and escapes pipes, backticks, HTML and @mentions.
+func mdText(s string) string {
+	if utf8.RuneCountInString(s) > markdownMaxCell {
+		s = string([]rune(s)[:markdownMaxCell]) + "…"
 	}
 	var b strings.Builder
 	for _, r := range s {
@@ -59,7 +60,7 @@ func mdCell(s string) string {
 	if s == "" {
 		return "-"
 	}
-	return mdText(s, markdownMaxCell)
+	return mdText(s)
 }
 
 func mdStep(step *int) string {
@@ -107,9 +108,9 @@ func renderVerifyMarkdown(rep verifyReport, errText string) string {
 	b.WriteString(mdHeading(rep))
 
 	s := rep.Summary
-	fmt.Fprintf(&b, "\nCorpus: %s\n", mdText(rep.Corpus, markdownMaxCell))
+	fmt.Fprintf(&b, "\nCorpus: %s\n", mdText(rep.Corpus))
 	if errText != "" {
-		fmt.Fprintf(&b, "\n**Error:** %s\n", mdText(errText, markdownMaxCell))
+		fmt.Fprintf(&b, "\n**Error:** %s\n", mdText(errText))
 	} else {
 		fmt.Fprintf(&b, "\n%d recordings: %d passed, %d approved, %d diverged, %d invalid, %d error\n", s.Total, s.Matched, s.Approved, s.Diverged, s.Invalid, s.Error)
 	}
@@ -145,7 +146,7 @@ func renderVerifyMarkdown(rep verifyReport, errText string) string {
 				fmt.Fprintf(&b, "\n...and %d more\n", len(rep.Warnings)-markdownMaxRows)
 				break
 			}
-			fmt.Fprintf(&b, "- %s%s [%s]: %s\n", mdText(w.Recording, markdownMaxCell), stepText(w.Step), mdText(w.Class, markdownMaxCell), w.why())
+			fmt.Fprintf(&b, "- %s%s [%s]: %s\n", mdText(w.Recording), stepText(w.Step), mdText(w.Class), w.why())
 		}
 	}
 
@@ -184,11 +185,11 @@ func writeFileAtomic(path string, data []byte) error {
 }
 
 // writeVerifyMarkdown writes the --markdown report if requested. A write failure is reported but never changes the exit code.
-func writeVerifyMarkdown(rep verifyReport, errText string) {
-	if verifyMarkdown == "" {
+func writeVerifyMarkdown(stderr io.Writer, path string, rep verifyReport, errText string) {
+	if path == "" {
 		return
 	}
-	if err := writeFileAtomic(verifyMarkdown, []byte(renderVerifyMarkdown(rep, errText))); err != nil {
-		fmt.Fprintf(os.Stderr, "Error writing markdown report %s: %v\n", verifyMarkdown, err)
+	if err := writeFileAtomic(path, []byte(renderVerifyMarkdown(rep, errText))); err != nil {
+		_, _ = fmt.Fprintf(stderr, "Error writing markdown report %s: %v\n", path, err)
 	}
 }

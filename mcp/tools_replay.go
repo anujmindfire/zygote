@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/mindfire/zygote/journal"
-	"github.com/mindfire/zygote/trace"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/journal"
+	"github.com/mindfire-test/zygote/trace"
+	"github.com/mindfire-test/zygote/vfs"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -82,17 +82,17 @@ func (s *session) replayVerify(_ context.Context, _ *mcpsdk.CallToolRequest, in 
 		}
 	}
 
-	invalid := func(err error) (*mcpsdk.CallToolResult, ReplayVerifyOutput, error) {
-		return nil, ReplayVerifyOutput{Status: statusInvalid, Message: err.Error(), Steps: []RecordedStep{}, Checks: []StepCheck{}}, nil
+	invalid := func(err error) ReplayVerifyOutput {
+		return ReplayVerifyOutput{Status: statusInvalid, Message: err.Error(), Steps: []RecordedStep{}, Checks: []StepCheck{}}
 	}
 
 	store := vfs.NewMemStore()
 	bundle, err := trace.ImportFile(path, store)
 	if err != nil {
-		return invalid(err)
+		return nil, invalid(err), nil
 	}
 	if _, err := trace.Replay(store, &bundle); err != nil {
-		return invalid(err)
+		return nil, invalid(err), nil
 	}
 
 	recorded := bundle.Recording.Steps

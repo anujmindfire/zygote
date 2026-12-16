@@ -3,7 +3,7 @@ package harness
 import (
 	"encoding/hex"
 
-	"github.com/mindfire/zygote/trace"
+	"github.com/mindfire-test/zygote/trace"
 )
 
 // ReplayHandler bridges the JSON-RPC interface to a trace.RunReplayer.
@@ -64,4 +64,11 @@ func (h *ReplayHandler) StepWithParent(actor, name string, parentID *int) (*Step
 		Expected: hex.EncodeToString(chk.Expected.Root[:]),
 		Actual:   hex.EncodeToString(chk.Actual.Root[:]),
 	}, nil
+}
+
+// Close unblocks any actor goroutines waiting in the strict replay scheduler.
+func (h *ReplayHandler) Close() {
+	if h.r != nil && h.r.Replayer() != nil {
+		h.r.Replayer().Close()
+	}
 }

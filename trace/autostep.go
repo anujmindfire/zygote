@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mindfire/zygote/journal"
+	"github.com/mindfire-test/zygote/journal"
 )
 
 const (
@@ -65,15 +65,20 @@ func (r *RunRecorder) RecordEffectChunks(op, key string, fn func() ([]byte, []in
 
 // RecordEffectChunksWithActor records a streamed effect for an actor and, in auto-step mode, closes a step after a tool effect.
 func (r *RunRecorder) RecordEffectChunksWithActor(actor, op, key string, fn func() ([]byte, []int, error)) ([]byte, *Step, error) {
-	val, _, err := r.journal.RecordChunksWithActor(actor, op, key, fn)
+	val, _, step, err := r.recordEffectChunksWithActor(actor, op, key, fn)
+	return val, step, err
+}
+
+func (r *RunRecorder) recordEffectChunksWithActor(actor, op, key string, fn func() ([]byte, []int, error)) ([]byte, []int, *Step, error) {
+	val, chunks, err := r.journal.RecordChunksWithActor(actor, op, key, fn)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if !r.auto || !isAutoTrigger(op) {
-		return val, nil, nil
+		return val, chunks, nil, nil
 	}
-	seq := len(r.journal.Entries()) - 1
-	return val, r.addStep(autoStepName(op), actor, autoToolMetadata(op, seq)), nil
+	seq := r.journal.Len() - 1
+	return val, chunks, r.addStep(autoStepName(op), actor, autoToolMetadata(op, seq)), nil
 }
 
 // Finish closes a final auto step for trailing effects or world changes; it is idempotent.
@@ -81,6 +86,8 @@ func (r *RunRecorder) Finish() *Step {
 	if !r.auto {
 		return nil
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	hasLast := len(r.steps) > 0
 	lastEffects, lastRoot := 0, ""
 	if hasLast {
@@ -88,10 +95,10 @@ func (r *RunRecorder) Finish() *Step {
 		lastEffects, lastRoot = last.Effects, last.Root
 	}
 	snap := r.world.Snapshot()
-	if !needsFinal(hasLast, lastEffects, lastRoot, len(r.journal.Entries()), hex.EncodeToString(snap.Root[:])) {
+	if !needsFinal(hasLast, lastEffects, lastRoot, r.journal.Len(), hex.EncodeToString(snap.Root[:])) {
 		return nil
 	}
-	return r.addStep(autoFinalName, "", autoFinalMetadata())
+	return r.addStepWithParentLocked(autoFinalName, "", nil, autoFinalMetadata())
 }
 
 // ReplayEffect replays an effect and, in auto-step mode, verifies the step a tool effect closed.
@@ -111,7 +118,9 @@ func (r *RunReplayer) ReplayEffectChunksWithActor(actor, op, key string) ([]byte
 	if err != nil {
 		return nil, nil, err
 	}
+	r.mu.Lock()
 	r.effects++
+	r.mu.Unlock()
 	if !r.auto || !isAutoTrigger(op) {
 		return val, chunks, nil
 	}

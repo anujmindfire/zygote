@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mindfire/zygote/source"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/source"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 // ErrPathEscape indicates traversal.
@@ -96,7 +96,7 @@ func (a *Adapter) Load(ctx context.Context, w *vfs.World) error {
 			return nil
 		}
 
-		data, err := os.ReadFile(path) //nolint:gosec
+		data, err := os.ReadFile(path) //nolint:gosec // path is walked within adapter.Root
 		if err != nil {
 			return err
 		}
@@ -108,18 +108,32 @@ func (a *Adapter) Load(ctx context.Context, w *vfs.World) error {
 
 		rel = filepath.ToSlash(rel)
 
-		return w.WriteFile(rel, data, uint32(info.Mode().Perm())) //nolint:gosec
+		return w.WriteFile(rel, data, uint32(info.Mode().Perm())) //nolint:gosec // Perm() returns 9 permission bits
 	})
 }
 
-// Apply applies a world.
-func (a *Adapter) Apply(ctx context.Context, w *vfs.World) error {
+// Apply applies a world into a.Root, confining all writes with os.Root and refusing
+// any path traversal or symlink escape.
+func (a *Adapter) Apply(ctx context.Context, w *vfs.World) (retErr error) {
 	absRoot, err := filepath.Abs(a.Root)
 	if err != nil {
 		return err
 	}
+	if err := os.MkdirAll(absRoot, 0o755); err != nil { //nolint:gosec // target root directory requested by caller
+		return err
+	}
 
-	return fs.WalkDir(w, ".", func(path string, d fs.DirEntry, err error) error {
+	root, err := os.OpenRoot(absRoot)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := root.Close(); cerr != nil && retErr == nil {
+			retErr = cerr
+		}
+	}()
+
+	return fs.WalkDir(w, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -130,18 +144,21 @@ func (a *Adapter) Apply(ctx context.Context, w *vfs.World) error {
 		default:
 		}
 
-		if path == "." || d.IsDir() {
+		if p == "." || d.IsDir() {
 			return nil
 		}
 
-		target := filepath.Join(absRoot, filepath.FromSlash(path))
-
-		// Strict path traversal check
-		if !strings.HasPrefix(filepath.Clean(target), absRoot+string(filepath.Separator)) && filepath.Clean(target) != absRoot {
+		relOS := filepath.FromSlash(p)
+		if filepath.IsAbs(relOS) {
 			return ErrPathEscape
 		}
+		for _, seg := range strings.Split(p, "/") {
+			if seg == "" || seg == "." || seg == ".." {
+				return ErrPathEscape
+			}
+		}
 
-		data, err := fs.ReadFile(w, path)
+		data, err := fs.ReadFile(w, p)
 		if err != nil {
 			return err
 		}
@@ -151,10 +168,68 @@ func (a *Adapter) Apply(ctx context.Context, w *vfs.World) error {
 			return err
 		}
 
-		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil { //nolint:gosec
-			return err
+		if dir := filepath.Dir(relOS); dir != "." {
+			if err := mkdirAllRoot(root, dir); err != nil {
+				return err
+			}
 		}
 
-		return os.WriteFile(target, data, info.Mode().Perm()) //nolint:gosec
+		// Refuse overwriting an existing symlink inside root.
+		if st, err := root.Lstat(relOS); err == nil {
+			if st.Mode()&os.ModeSymlink != 0 {
+				return ErrPathEscape
+			}
+		} else if !os.IsNotExist(err) {
+			return ErrPathEscape
+		}
+
+		f, err := root.OpenFile(relOS, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, info.Mode().Perm())
+		if err != nil {
+			return mapRootErr(err)
+		}
+		if _, err := f.Write(data); err != nil {
+			_ = f.Close()
+			return err
+		}
+		return f.Close()
 	})
+}
+
+func mkdirAllRoot(root *os.Root, relDir string) error {
+	parts := strings.Split(filepath.ToSlash(relDir), "/")
+	curr := ""
+	for _, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		if curr == "" {
+			curr = part
+		} else {
+			curr = filepath.Join(curr, part)
+		}
+		st, err := root.Lstat(curr)
+		if err == nil {
+			if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+				return ErrPathEscape
+			}
+			continue
+		}
+		if !os.IsNotExist(err) {
+			return mapRootErr(err)
+		}
+		if err := root.Mkdir(curr, 0o755); err != nil {
+			return mapRootErr(err)
+		}
+	}
+	return nil
+}
+
+func mapRootErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if strings.Contains(err.Error(), "escapes from parent") || strings.Contains(err.Error(), "path escapes") {
+		return ErrPathEscape
+	}
+	return err
 }

@@ -1,6 +1,7 @@
 package trace
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -10,7 +11,7 @@ import (
 	"strings"
 
 	"filippo.io/age"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 // MergeStats describes a merged archive.
@@ -144,7 +145,7 @@ func MergeFiles(out string, inputs []string, importOpts []ImportOption, exportOp
 			stats.Shared++
 		}
 	}
-	slices.SortFunc(blobs, func(a, b blob) int { return strings.Compare(string(a.hash[:]), string(b.hash[:])) })
+	slices.SortFunc(blobs, func(a, b blob) int { return bytes.Compare(a.hash[:], b.hash[:]) })
 
 	tmp, err := writeTemp(filepath.Dir(out), recipients, func(w io.Writer) error {
 		return writeMultiRunZip(w, runs, blobs)

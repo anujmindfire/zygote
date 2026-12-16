@@ -26,12 +26,12 @@ func diffTree(s Store, prefix string, fromHash, toHash Hash) ([]Change, error) {
 		return nil, err
 	}
 
-	fromMap := make(map[string]Entry)
+	fromMap := make(map[string]Entry, len(fromTree))
 	for _, e := range fromTree {
 		fromMap[e.Name] = e
 	}
 
-	toMap := make(map[string]Entry)
+	toMap := make(map[string]Entry, len(toTree))
 	for _, e := range toTree {
 		toMap[e.Name] = e
 	}

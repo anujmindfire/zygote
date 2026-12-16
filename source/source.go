@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 // ErrPathEscape indicates that a path traversal or escape was attempted (FR-7.5, NFR-4.1).

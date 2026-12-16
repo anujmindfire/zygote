@@ -3,7 +3,7 @@ package harness
 import (
 	"encoding/hex"
 
-	"github.com/mindfire/zygote/trace"
+	"github.com/mindfire-test/zygote/trace"
 )
 
 // ModeReporter is an optional interface a Handler may implement to inform the

@@ -56,39 +56,175 @@ func NewServer(in io.Reader, out io.Writer, handler Handler) *Server {
 	}
 }
 
-// Serve reads line-by-line from the input. Valid JSON-RPC is processed.
-// Invalid JSON is echoed to os.Stderr as agent logs.
+// Serve reads line-by-line from the input and dispatches valid JSON-RPC 2.0 requests
+// onto per-actor FIFO queues so an actor waiting on the strict replay scheduler does
+// not block reading requests from other actors. Invalid JSON is echoed to os.Stderr.
 func (s *Server) Serve() error {
-	scanner := bufio.NewScanner(s.in)
-	buf := make([]byte, 0, 64*1024)
-	scanner.Buffer(buf, 1024*1024*10)
+	linesCh := make(chan []byte)
+	scanErrCh := make(chan error, 1)
 
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) == 0 {
-			continue
+	go func() {
+		defer close(linesCh)
+		scanner := bufio.NewScanner(s.in)
+		buf := make([]byte, 0, 64*1024)
+		scanner.Buffer(buf, 1024*1024*10)
+		for scanner.Scan() {
+			raw := scanner.Bytes()
+			if len(raw) == 0 {
+				continue
+			}
+			cp := make([]byte, len(raw))
+			copy(cp, raw)
+			linesCh <- cp
 		}
+		scanErrCh <- scanner.Err()
+	}()
 
-		var req Request
-		if err := json.Unmarshal(line, &req); err != nil {
-			fmt.Fprintf(os.Stderr, "[Agent] %s\n", string(line))
-			continue
+	queues := make(map[string]chan *Request)
+	var wg sync.WaitGroup
+	errCh := make(chan error, 1)
+	stopCh := make(chan struct{})
+	var stopOnce sync.Once
+	stop := func() {
+		stopOnce.Do(func() {
+			close(stopCh)
+			if closer, ok := s.handler.(interface{ Close() }); ok {
+				closer.Close()
+			}
+		})
+	}
+
+	drainQueues := func() {
+		for actor, ch := range queues {
+			close(ch)
+			delete(queues, actor)
 		}
+		wg.Wait()
+	}
 
-		if req.JSONRPC != "2.0" {
-			fmt.Fprintf(os.Stderr, "[Agent] %s\n", string(line))
-			continue
+	dispatch := func(actor string, req *Request) bool {
+		ch, ok := queues[actor]
+		if !ok {
+			ch = make(chan *Request, 64)
+			queues[actor] = ch
+			wg.Add(1)
+			go func(q <-chan *Request) {
+				defer wg.Done()
+				for {
+					select {
+					case <-stopCh:
+						return
+					case r, open := <-q:
+						if !open {
+							return
+						}
+						if err := s.handleRequest(r); err != nil {
+							select {
+							case errCh <- err:
+							default:
+							}
+							stop()
+							return
+						}
+					}
+				}
+			}(ch)
 		}
+		select {
+		case ch <- req:
+			return true
+		case <-stopCh:
+			return false
+		}
+	}
 
-		if err := s.handleRequest(&req); err != nil {
+	for {
+		select {
+		case err := <-errCh:
+			stop()
+			drainQueues()
 			if errors.Is(err, errDone) {
 				return nil
 			}
 			return err
+		case line, ok := <-linesCh:
+			if !ok {
+				drainQueues()
+				select {
+				case err := <-errCh:
+					if errors.Is(err, errDone) {
+						return nil
+					}
+					return err
+				default:
+				}
+				return <-scanErrCh
+			}
+
+			var req Request
+			if err := json.Unmarshal(line, &req); err != nil {
+				fmt.Fprintf(os.Stderr, "[Agent] %s\n", string(line))
+				continue
+			}
+
+			if req.JSONRPC != "2.0" {
+				fmt.Fprintf(os.Stderr, "[Agent] %s\n", string(line))
+				continue
+			}
+
+			if req.Method == "done" {
+				drainQueues()
+				select {
+				case err := <-errCh:
+					if errors.Is(err, errDone) {
+						return nil
+					}
+					return err
+				default:
+				}
+				if err := s.handleRequest(&req); err != nil {
+					if errors.Is(err, errDone) {
+						return nil
+					}
+					return err
+				}
+				continue
+			}
+
+			if !dispatch(requestActor(&req), &req) {
+				drainQueues()
+				select {
+				case err := <-errCh:
+					if errors.Is(err, errDone) {
+						return nil
+					}
+					return err
+				default:
+					return nil
+				}
+			}
 		}
 	}
+}
 
-	return scanner.Err()
+func requestActor(req *Request) string {
+	switch req.Method {
+	case "effect":
+		var p EffectParams
+		if json.Unmarshal(req.Params, &p) == nil {
+			if a := p.GetActor(); a != "" {
+				return a
+			}
+		}
+	case "step":
+		var p StepParams
+		if json.Unmarshal(req.Params, &p) == nil {
+			if a := p.GetActor(); a != "" {
+				return a
+			}
+		}
+	}
+	return "default"
 }
 
 func (s *Server) handleRequest(req *Request) error {
@@ -134,7 +270,13 @@ func (s *Server) handleRequest(req *Request) error {
 					return err // Fail closed immediately, propagate Go error
 				}
 				res.Result = EffectResult{Value: val, Chunks: chunks, Mode: handlerMode()}
-			case hasAH && actor != "" && len(p.Chunks) == 0:
+			case actor != "" && len(p.Chunks) > 0:
+				res.Error = &Error{Code: ErrInvalidParams, Message: "Handler does not support actor with chunks"}
+			case actor != "":
+				if !hasAH {
+					res.Error = &Error{Code: ErrInvalidParams, Message: "Handler does not support actor"}
+					break
+				}
 				val, err := ah.EffectWithActor(actor, p.Op, p.Key, p.Value)
 				if err != nil {
 					return err // Fail closed immediately, propagate Go error
@@ -163,10 +305,15 @@ func (s *Server) handleRequest(req *Request) error {
 			res.Error = &Error{Code: ErrInvalidParams, Message: "Invalid step params"}
 		} else {
 			actor := p.GetActor()
-			parentID := p.GetParentID()
+			parentID := p.ParentID
 			var result *StepResult
 			var err error
-			if ah, ok := s.handler.(ActorHandler); ok && (actor != "" || parentID != nil) {
+			if actor != "" || parentID != nil {
+				ah, ok := s.handler.(ActorHandler)
+				if !ok {
+					res.Error = &Error{Code: ErrInvalidParams, Message: "Handler does not support actor or parent_id"}
+					break
+				}
 				result, err = ah.StepWithParent(actor, p.Name, parentID)
 			} else {
 				result, err = s.handler.Step(p.Name)

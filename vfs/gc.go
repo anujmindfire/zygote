@@ -2,11 +2,12 @@
 package vfs
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"sort"
+	"slices"
 	"time"
 )
 
@@ -54,13 +55,8 @@ func GC(ctx context.Context, store Store, keep []Snapshot, opts GCOptions) (GCRe
 	var reclaimedBytes int64
 
 	// Sort hashes for deterministic GC traversal
-	sort.Slice(allHashes, func(i, j int) bool {
-		for k := 0; k < 32; k++ {
-			if allHashes[i][k] != allHashes[j][k] {
-				return allHashes[i][k] < allHashes[j][k]
-			}
-		}
-		return false
+	slices.SortFunc(allHashes, func(a, b Hash) int {
+		return bytes.Compare(a[:], b[:])
 	})
 
 	for _, h := range allHashes {
@@ -102,8 +98,9 @@ func GC(ctx context.Context, store Store, keep []Snapshot, opts GCOptions) (GCRe
 		return result, nil
 	}
 
-	// 3. Perform pruning
+	// 3. Perform pruning (rechecking grace-period eligibility immediately before deletion)
 	deleted := make([]Hash, 0, len(candidates))
+	deleter, hasAtomicDelete := store.(conditionalDeleter)
 	for _, c := range candidates {
 		select {
 		case <-ctx.Done():
@@ -113,10 +110,41 @@ func GC(ctx context.Context, store Store, keep []Snapshot, opts GCOptions) (GCRe
 		default:
 		}
 
-		if err := store.Delete(c.Hash); err != nil {
-			result.Deleted = deleted
-			result.DeletedObjects = len(deleted)
-			return result, fmt.Errorf("pruning object %x: %w", c.Hash, err)
+		var cutoff time.Time
+		if opts.GracePeriod > 0 {
+			cutoff = time.Now().Add(-opts.GracePeriod)
+		}
+
+		if hasAtomicDelete {
+			removed, err := deleter.deleteIfOlderThan(c.Hash, cutoff)
+			if err != nil {
+				result.Deleted = deleted
+				result.DeletedObjects = len(deleted)
+				return result, fmt.Errorf("pruning object %x: %w", c.Hash, err)
+			}
+			if !removed {
+				continue
+			}
+		} else {
+			if !cutoff.IsZero() {
+				info, err := store.Stat(c.Hash)
+				if err != nil {
+					if errors.Is(err, os.ErrNotExist) {
+						continue
+					}
+					result.Deleted = deleted
+					result.DeletedObjects = len(deleted)
+					return result, fmt.Errorf("rechecking object %x: %w", c.Hash, err)
+				}
+				if !info.ModTime.Before(cutoff) {
+					continue
+				}
+			}
+			if err := store.Delete(c.Hash); err != nil {
+				result.Deleted = deleted
+				result.DeletedObjects = len(deleted)
+				return result, fmt.Errorf("pruning object %x: %w", c.Hash, err)
+			}
 		}
 		deleted = append(deleted, c.Hash)
 	}
@@ -124,4 +152,8 @@ func GC(ctx context.Context, store Store, keep []Snapshot, opts GCOptions) (GCRe
 	result.Deleted = deleted
 	result.DeletedObjects = len(deleted)
 	return result, nil
+}
+
+type conditionalDeleter interface {
+	deleteIfOlderThan(h Hash, cutoff time.Time) (bool, error)
 }

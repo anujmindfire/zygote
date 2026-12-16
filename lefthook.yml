@@ -1,0 +1,23 @@
+pre-commit:
+  parallel: true
+  commands:
+    gofmt:
+      glob: "*.go"
+      run: |
+        unformatted=$(gofmt -l {staged_files})
+        if [ -n "$unformatted" ]; then
+          echo "Unformatted Go files (run 'make fmt' or 'gofmt -w .'):"
+          echo "$unformatted"
+          exit 1
+        fi
+    go-vet:
+      glob: "*.go"
+      run: go vet ./...
+    golangci-lint:
+      glob: "*.go"
+      run: make lint
+
+commit-msg:
+  commands:
+    conventional-and-dco:
+      run: bash scripts/hooks/commit-msg.sh {1}

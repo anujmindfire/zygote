@@ -1,0 +1,116 @@
+# CodeRabbit configuration for zygote.
+#
+# Core library packages live in vfs/, journal/, trace/, harness/, and mcp/,
+# CLI under cmd/zyg/, internal helpers under internal/, runtime adapters as
+# separate Go modules under source/, language clients under clients/, format
+# spec and conformance vectors under spec/, and docs under docs/.
+#
+#   Docs: https://docs.coderabbit.ai/reference/configuration-template
+language: en-US
+early_access: false
+
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  high_level_summary_placeholder: "@coderabbitai summary"
+  review_status: true
+  commit_status: true
+  fail_commit_status: false
+  collapse_walkthrough: false
+  changed_files_summary: false
+  sequence_diagrams: false
+  estimate_code_review_effort: true
+  assess_linked_issues: true
+  related_issues: false
+  related_tests: false
+  suggested_labels: false
+  auto_apply_labels: false
+  suggested_reviewers: false
+  poem: false
+  labeling_instructions:
+    - label: area/vfs
+      instructions: Touches vfs/ (content-addressed CoW worlds, Merkle trees, store, GC).
+    - label: area/journal
+      instructions: Touches journal/ (effect log, recorder/replayer, scheduler, HTTP/clock/RNG wrappers).
+    - label: area/trace
+      instructions: Touches trace/ (runs, steps, inputs, bundles, signing, encryption, multi-run archives).
+    - label: area/harness
+      instructions: Touches harness/ or clients/ (stdio JSON-RPC 2.0 server, Python/TypeScript clients).
+    - label: area/cli
+      instructions: Touches cmd/zyg/ (CLI commands, flags, JSON output, exit codes).
+    - label: area/adapters
+      instructions: Touches source/ (localdir, agentos, e2b, daytona, oci adapters).
+    - label: area/mcp
+      instructions: Touches mcp/ (MCP stdio server).
+    - label: area/spec
+      instructions: Touches spec/ (spec/v1/SPEC.md, schema.json, conformance suite).
+    - label: area/docs
+      instructions: Only markdown under docs/, README.md, CONTRIBUTING.md, CHANGELOG.md, or SECURITY.md.
+    - label: area/ci
+      instructions: Touches .github/, Makefile, .goreleaser.yaml, lefthook.yml, or .pre-commit-config.yaml.
+  path_filters:
+    - "!**/.git/**"
+    - "!**/dist/**"
+    - "!**/*.sum"
+    - "!**/node_modules/**"
+    - "!**/__pycache__/**"
+  path_instructions:
+    - path: "{vfs,journal,trace,harness,mcp}/**/*.go"
+      instructions: >-
+        Public core library surface. Enforce: every exported identifier has a
+        clear godoc comment; internal types never leak into exported signatures;
+        errors wrap sentinels via %w so errors.Is/errors.As keep working; core
+        root go.mod must stay within the <15 direct-dependency budget.
+        Check concurrency safety (sync.Mutex on RunRecorder/RunReplayer,
+        per-actor FIFO queues in harness.Server for SchedulerStrict) and
+        security invariants (bounded zip/zstd/encrypted bundle reads,
+        segment-based path traversal checks, require trace.json manifest,
+        verify Ed25519 signature BEFORE storing objects, verify replay
+        completeness on exit).
+    - path: "internal/**/*.go"
+      instructions: >-
+        Internal packages (internal/compress, internal/redact). Ensure
+        decompression is strictly bounded (MaxDecompressedSize /
+        zstd.WithDecoderMaxMemory), shared zstd encoder/decoder instances are
+        reused safely without leaking pooled readers, and redaction fails closed
+        when a scanner hit has no configured policy.
+    - path: "cmd/zyg/**/*.go"
+      instructions: >-
+        CLI commands must stay unit-testable via cliApp/execute (no
+        package-level flag globals or direct os.Exit calls inside command
+        handlers). Every failure path under --json must emit a valid JSON error
+        object. Subprocess execution must isolate process groups and enforce
+        graceful shutdown/cleanup (cmd.Cancel, WaitDelay, signal.NotifyContext).
+        Keep --agent documented as trusted-input-only (sh -c).
+    - path: "source/**/*.go"
+      instructions: >-
+        Runtime adapters. Separate adapter Go modules (agentos, daytona, e2b,
+        oci) must align Go versions with root go.mod (1.26.10) and must NOT
+        commit local replace => ../.. directives (use root go.work locally).
+        Enforce path-escape and symlink-safe Apply (os.OpenRoot in localdir),
+        bounded HTTP client timeouts, context cancellation, and honest Fidelity
+        declarations.
+    - path: "**/test/**/*_test.go"
+      instructions: >-
+        External black-box tests (package xxx_test) must use only exported
+        identifiers. Tests must pass under go test -race, clean up temporary
+        files and subprocesses (t.TempDir / defer), and avoid flaky bare sleeps.
+    - path: "{docs,spec}/**/*.md"
+      instructions: >-
+        Documentation and specification must match shipped behavior and
+        zyg --help. Never overclaim determinism beyond instrumented boundaries
+        or claim zero dependencies. Keep exit codes (0-3), JSON schemas, and
+        conformance requirements consistent with implementation.
+
+chats:
+  auto_reply: true
+
+knowledge_base:
+  opt_out: false
+  learnings:
+    scope: local
+  issues:
+    scope: local
+  pull_requests:
+    scope: local

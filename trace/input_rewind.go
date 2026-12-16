@@ -5,26 +5,30 @@ import (
 	"encoding/hex"
 	"fmt"
 
-	"github.com/mindfire/zygote/journal"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/journal"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 // Input loads external input state into the world via loader and captures it as a
 // named input step (SRS FR-3.2). On replay, the loader is never invoked; instead the
 // recorded world snapshot is verified and restored from the bundle (FR-3.3, FR-3.4).
 func (r *RunRecorder) Input(name string, loader func(w *vfs.World) error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if loader != nil {
 		if err := loader(r.world); err != nil {
 			return err
 		}
 	}
-	r.addStep(name, "", map[string]string{"kind": "input"})
+	r.addStepWithParentLocked(name, "", nil, map[string]string{"kind": "input"})
 	return nil
 }
 
 // Rewind truncates the recording timeline to the given step index and resets the live
 // world and effect journal back to that step's exact state (SRS FR-3.6).
 func (r *RunRecorder) Rewind(step int) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if step < 0 || step >= len(r.steps) {
 		return fmt.Errorf("rewind step %d out of range [0, %d]", step, len(r.steps)-1)
 	}
@@ -49,6 +53,8 @@ func (r *RunRecorder) Rewind(step int) error {
 // Input restores a recorded input step during replay without ever invoking loader (FR-3.2, FR-3.3).
 // Before restoring, all objects referenced by the input snapshot are verified present in the store (FR-3.4).
 func (r *RunReplayer) Input(name string, _ func(w *vfs.World) error) (Check, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.stepIdx >= len(r.allSteps) {
 		// Allow matching step 0 when an agent calls Input("init", ...) as its very first action.
 		if r.stepIdx == 1 && len(r.allSteps) > 0 && r.allSteps[0].Name == name {

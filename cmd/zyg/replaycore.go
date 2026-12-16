@@ -4,14 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+	"io"
 	"os/exec"
 	"time"
 
-	"github.com/mindfire/zygote/harness"
-	"github.com/mindfire/zygote/journal"
-	"github.com/mindfire/zygote/trace"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/harness"
+	"github.com/mindfire-test/zygote/journal"
+	"github.com/mindfire-test/zygote/trace"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 const (
@@ -52,8 +52,34 @@ func recordedStepName(steps []trace.Step, n int) string {
 		if s.N == n {
 			return s.Name
 		}
+		if name := recordedStepName(s.Children, n); name != "" {
+			return name
+		}
 	}
 	return ""
+}
+
+func startAgentProcess(ctx context.Context, agentCmd, dir string, stderr io.Writer) (*exec.Cmd, io.ReadCloser, io.WriteCloser, replayStage, error) {
+	cmd := exec.CommandContext(ctx, "sh", "-c", agentCmd) //nolint:gosec // user-specified agent command is intentionally executed via shell
+	configureAgentProcess(cmd)
+	cmd.Env = agentEnv()
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	cmd.Stderr = stderr
+
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, nil, nil, stagePipe, fmt.Errorf("creating stdout pipe: %w", err)
+	}
+	stdinPipe, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, nil, nil, stagePipe, fmt.Errorf("creating stdin pipe: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, nil, nil, stageStart, err
+	}
+	return cmd, stdoutPipe, stdinPipe, stageNone, nil
 }
 
 func (o replayOutcome) errMessage() string {
@@ -80,23 +106,23 @@ func agentEndedNormally(waitErr error, killed bool) bool {
 		return false
 	}
 	var exitErr *exec.ExitError
-	return errors.Is(waitErr, context.Canceled) || errors.As(waitErr, &exitErr)
+	return errors.Is(waitErr, context.Canceled) || errors.Is(waitErr, exec.ErrWaitDelay) || errors.As(waitErr, &exitErr)
 }
 
-func replayBundle(ctx context.Context, path, agentCmd string, timeout time.Duration, extra ...trace.ImportOption) replayOutcome {
-	return replayBundleWithSubstitution(ctx, path, agentCmd, timeout, nil, extra...)
+func (app *cliApp) replayBundle(ctx context.Context, path, agentCmd string, timeout time.Duration, extra ...trace.ImportOption) replayOutcome {
+	return app.replayBundleWithSubstitution(ctx, path, agentCmd, timeout, nil, extra...)
 }
 
-func replayBundleWithSubstitution(ctx context.Context, path, agentCmd string, timeout time.Duration, subst *trace.Substitution, extra ...trace.ImportOption) replayOutcome {
-	return replayWith(ctx, func(store vfs.Store) (trace.Bundle, error) { return loadBundle(path, store, extra...) }, agentCmd, timeout, subst)
+func (app *cliApp) replayBundleWithSubstitution(ctx context.Context, path, agentCmd string, timeout time.Duration, subst *trace.Substitution, extra ...trace.ImportOption) replayOutcome {
+	return app.replayWith(ctx, func(store vfs.Store) (trace.Bundle, error) { return app.loadBundle(path, store, extra...) }, agentCmd, timeout, subst)
 }
 
 // replayRun replays one run of an already opened archive, or the only run of a single-run bundle (named "").
-func replayRun(ctx context.Context, a *trace.Archive, run, agentCmd string, timeout time.Duration) replayOutcome {
-	return replayWith(ctx, func(store vfs.Store) (trace.Bundle, error) { return a.ImportRun(run, store) }, agentCmd, timeout, nil)
+func (app *cliApp) replayRun(ctx context.Context, a *trace.Archive, run, agentCmd string, timeout time.Duration) replayOutcome {
+	return app.replayWith(ctx, func(store vfs.Store) (trace.Bundle, error) { return a.ImportRun(run, store) }, agentCmd, timeout, nil)
 }
 
-func replayWith(ctx context.Context, load func(vfs.Store) (trace.Bundle, error), agentCmd string, timeout time.Duration, subst *trace.Substitution) replayOutcome {
+func (app *cliApp) replayWith(ctx context.Context, load func(vfs.Store) (trace.Bundle, error), agentCmd string, timeout time.Duration, subst *trace.Substitution) replayOutcome {
 	store := vfs.NewMemStore()
 
 	bundle, err := load(store)
@@ -118,21 +144,9 @@ func replayWith(ctx context.Context, load func(vfs.Store) (trace.Bundle, error),
 	runCtx, cancel := context.WithCancel(base)
 	defer cancel()
 
-	cmd := exec.CommandContext(runCtx, "sh", "-c", agentCmd) //nolint:gosec
-	cmd.Env = agentEnv()
-
-	stdoutPipe, err := cmd.StdoutPipe()
+	cmd, stdoutPipe, stdinPipe, stage, err := startAgentProcess(runCtx, agentCmd, "", app.stderr)
 	if err != nil {
-		return failedReplay(verdictError, stagePipe, fmt.Errorf("creating stdout pipe: %w", err))
-	}
-	stdinPipe, err := cmd.StdinPipe()
-	if err != nil {
-		return failedReplay(verdictError, stagePipe, fmt.Errorf("creating stdin pipe: %w", err))
-	}
-	cmd.Stderr = os.Stderr
-
-	if err := cmd.Start(); err != nil {
-		return failedReplay(verdictError, stageStart, err)
+		return failedReplay(verdictError, stage, err)
 	}
 
 	srv := harness.NewServer(stdoutPipe, stdinPipe, harness.NewReplayHandler(r))
@@ -140,16 +154,19 @@ func replayWith(ctx context.Context, load func(vfs.Store) (trace.Bundle, error),
 	go func() { serveDone <- srv.Serve() }()
 
 	var srvErr error
+	serveFinished := false
 	select {
 	case srvErr = <-serveDone:
+		serveFinished = true
 	case <-runCtx.Done():
-		_ = stdoutPipe.Close()
 	}
+
+	// Always close stdin first so the agent observes EOF cleanly before waiting/killing.
+	_ = stdinPipe.Close()
 
 	var waitErr error
 	killed := false
-	if srvErr == nil && runCtx.Err() == nil {
-		_ = stdinPipe.Close()
+	if serveFinished && srvErr == nil && runCtx.Err() == nil {
 		waitCh := make(chan error, 1)
 		go func() { waitCh <- cmd.Wait() }()
 		select {
@@ -163,6 +180,11 @@ func replayWith(ctx context.Context, load func(vfs.Store) (trace.Bundle, error),
 		killed = true
 		cancel()
 		waitErr = cmd.Wait()
+	}
+
+	if !serveFinished {
+		_ = stdoutPipe.Close()
+		<-serveDone
 	}
 
 	if err := base.Err(); err != nil {

@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
 // Multi-run archive layout (zip). A multi-run archive holds several recordings that share one object store:
@@ -115,12 +115,8 @@ func findEntry(zr *zip.Reader, name string) *zip.File {
 }
 
 func readEntry(f *zip.File) ([]byte, error) {
-	rc, err := f.Open()
-	if err != nil {
-		return nil, err
-	}
-	defer rc.Close() //nolint:errcheck
-	return io.ReadAll(rc)
+	remaining := int64(maxZipEntryBytes)
+	return readEntryLimited(f, &remaining)
 }
 
 func decodeRecording(b []byte) (Recording, error) {
@@ -174,7 +170,7 @@ func parseRunsIndex(f *zip.File) (runsIndex, error) {
 }
 
 func openZipFile(filename string, cfg importConfig) (*zip.Reader, error) {
-	data, err := os.ReadFile(filename) //nolint:gosec
+	data, err := os.ReadFile(filename) //nolint:gosec // caller-supplied archive file path
 	if err != nil {
 		return nil, err
 	}
@@ -250,6 +246,9 @@ func isObjectName(hexName string) (vfs.Hash, bool) {
 }
 
 func loadMulti(zr *zip.Reader, indexFile *zip.File) (*Archive, error) {
+	if len(zr.File) > maxZipEntries {
+		return nil, ErrBundleTooLarge
+	}
 	idx, err := parseRunsIndex(indexFile)
 	if err != nil {
 		return nil, err
@@ -259,9 +258,13 @@ func loadMulti(zr *zip.Reader, indexFile *zip.File) (*Archive, error) {
 		manifests[r.Manifest] = r.Name
 	}
 
+	remaining := int64(maxZipTotalBytes)
 	store := vfs.NewMemStore()
 	files := make(map[string]*zip.File, len(zr.File))
 	for _, f := range zr.File {
+		if !isSafeZipPath(f.Name) {
+			return nil, ErrPathTraversal
+		}
 		if _, dup := files[f.Name]; dup {
 			return nil, invalidArchive("duplicate entry %q", f.Name)
 		}
@@ -276,7 +279,7 @@ func loadMulti(zr *zip.Reader, indexFile *zip.File) (*Archive, error) {
 			if !ok {
 				return nil, invalidArchive("object %q is not named by a 64-character lowercase hex hash", f.Name)
 			}
-			data, err := readEntry(f)
+			data, err := readEntryLimited(f, &remaining)
 			if err != nil {
 				return nil, err
 			}
@@ -299,7 +302,7 @@ func loadMulti(zr *zip.Reader, indexFile *zip.File) (*Archive, error) {
 		if !ok {
 			return nil, invalidArchive("run %q: missing %s", r.Name, r.Manifest)
 		}
-		manifest, err := readEntry(f)
+		manifest, err := readEntryLimited(f, &remaining)
 		if err != nil {
 			return nil, err
 		}
@@ -321,13 +324,11 @@ func checkRun(store vfs.Store, rec Recording) error {
 	if err := validateEffects(store, rec.Effects); err != nil {
 		return err
 	}
-	for _, step := range rec.Steps {
-		hb, err := hex.DecodeString(step.Root)
-		if err != nil || len(hb) != 32 {
-			continue
+	for _, step := range rec.AllSteps() {
+		h, err := decodeStepRoot(step.Root)
+		if err != nil {
+			return fmt.Errorf("%w: step %d (%s)", err, step.N, step.Name)
 		}
-		var h vfs.Hash
-		copy(h[:], hb)
 		if err := vfs.Verify(context.Background(), store, vfs.Snapshot{Root: h}); err != nil {
 			return ErrMissingObject
 		}
@@ -337,14 +338,13 @@ func checkRun(store vfs.Store, rec Recording) error {
 
 // needed returns the sorted hashes of every object a run needs: its step trees and its CAS-spilled effect values.
 func (r archiveRun) needed(store vfs.Store) ([]vfs.Hash, error) {
-	var snaps []vfs.Snapshot
-	for _, step := range r.rec.Steps {
-		hb, err := hex.DecodeString(step.Root)
-		if err != nil || len(hb) != 32 {
-			continue
+	steps := r.rec.AllSteps()
+	snaps := make([]vfs.Snapshot, 0, len(steps))
+	for _, step := range steps {
+		h, err := decodeStepRoot(step.Root)
+		if err != nil {
+			return nil, fmt.Errorf("%w: step %d (%s)", err, step.N, step.Name)
 		}
-		var h vfs.Hash
-		copy(h[:], hb)
 		snaps = append(snaps, vfs.Snapshot{Root: h})
 	}
 	reachable, err := vfs.Reachable(context.Background(), store, snaps)

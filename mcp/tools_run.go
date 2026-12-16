@@ -8,11 +8,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/mindfire/zygote/journal"
-	"github.com/mindfire/zygote/pkg/redact"
-	"github.com/mindfire/zygote/source/localdir"
-	"github.com/mindfire/zygote/trace"
-	"github.com/mindfire/zygote/vfs"
+	"github.com/mindfire-test/zygote/internal/redact"
+	"github.com/mindfire-test/zygote/journal"
+	"github.com/mindfire-test/zygote/source/localdir"
+	"github.com/mindfire-test/zygote/trace"
+	"github.com/mindfire-test/zygote/vfs"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -108,8 +108,7 @@ func (s *session) runStep(_ context.Context, _ *mcpsdk.CallToolRequest, in RunSt
 	}
 
 	s.rec.Step(in.Name)
-	steps := s.rec.Recording().Steps
-	last := steps[len(steps)-1]
+	last, _ := s.rec.LastStep()
 	return nil, RunStepOutput{N: last.N, Name: last.Name, WorldHash: last.Root, Effects: last.Effects}, nil
 }
 
@@ -152,7 +151,7 @@ func (s *session) runEffect(_ context.Context, _ *mcpsdk.CallToolRequest, in Run
 		s.poisoned = true
 		return nil, RunEffectOutput{}, fmt.Errorf("recording effect: %w", err)
 	}
-	out := RunEffectOutput{Seq: len(s.rec.Recorder().Entries()) - 1}
+	out := RunEffectOutput{Seq: s.rec.Recorder().Len() - 1}
 	if auto != nil {
 		out.AutoStep = &RunStepOutput{N: auto.N, Name: auto.Name, WorldHash: auto.Root, Effects: auto.Effects}
 	}
@@ -229,8 +228,7 @@ func (s *session) runInput(ctx context.Context, _ *mcpsdk.CallToolRequest, in Ru
 	}
 
 	s.rec.Step(in.Name)
-	steps := s.rec.Recording().Steps
-	last := steps[len(steps)-1]
+	last, _ := s.rec.LastStep()
 	return nil, RunInputOutput{N: last.N, WorldHash: last.Root, SkippedPaths: skipped}, nil
 }
 

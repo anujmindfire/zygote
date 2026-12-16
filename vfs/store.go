@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mindfire/zygote/pkg/compress"
+	"github.com/mindfire-test/zygote/internal/compress"
 	"lukechampine.com/blake3"
 )
 
@@ -78,6 +78,21 @@ func (s *MemStore) Delete(h Hash) error {
 	return nil
 }
 
+func (s *MemStore) deleteIfOlderThan(h Hash, cutoff time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	obj, ok := s.objects[h]
+	if !ok {
+		return false, nil
+	}
+	if !cutoff.IsZero() && !obj.modTime.Before(cutoff) {
+		return false, nil
+	}
+	delete(s.objects, h)
+	return true, nil
+}
+
 // Objects returns all object hashes stored in the MemStore.
 func (s *MemStore) Objects() ([]Hash, error) {
 	s.mu.RLock()
@@ -116,7 +131,7 @@ type DiskStore struct {
 
 // NewDiskStore creates a new DiskStore, creating the root directory if necessary.
 func NewDiskStore(root string) (*DiskStore, error) {
-	if err := os.MkdirAll(root, 0o755); err != nil { //nolint:gosec
+	if err := os.MkdirAll(root, 0o755); err != nil { //nolint:gosec // store root directory needs standard traversal permissions
 		return nil, err
 	}
 	return &DiskStore{root: root}, nil
@@ -180,7 +195,7 @@ func (s *DiskStore) Put(b []byte) (Hash, error) {
 		return hash, nil
 	}
 
-	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // CAS fan-out directory needs standard permissions
 		return hash, err
 	}
 
@@ -197,12 +212,12 @@ func (s *DiskStore) Put(b []byte) (Hash, error) {
 		}
 	}
 
-	if err := os.WriteFile(tmpPath, payload, 0o444); err != nil { //nolint:gosec
+	if err := os.WriteFile(tmpPath, payload, 0o444); err != nil { //nolint:gosec // immutable content-addressed object file
 		return hash, err
 	}
 
 	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath) //nolint:errcheck,gosec
+		_ = os.Remove(tmpPath) //nolint:errcheck,gosec // best-effort cleanup of failed temp write
 		return hash, err
 	}
 
@@ -217,7 +232,7 @@ func (s *DiskStore) Get(h Hash) ([]byte, bool) {
 	hexHash := hex.EncodeToString(h[:])
 	path := filepath.Join(s.root, hexHash[:2], hexHash[2:])
 
-	b, err := os.ReadFile(path) //nolint:gosec
+	b, err := os.ReadFile(path) //nolint:gosec // path is derived strictly from hex-encoded BLAKE3 hash
 	if err != nil {
 		return nil, false
 	}
@@ -242,6 +257,10 @@ func (s *DiskStore) Delete(h Hash) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	return s.deleteLocked(h)
+}
+
+func (s *DiskStore) deleteLocked(h Hash) error {
 	hexHash := hex.EncodeToString(h[:])
 	dir := filepath.Join(s.root, hexHash[:2])
 	path := filepath.Join(dir, hexHash[2:])
@@ -253,6 +272,30 @@ func (s *DiskStore) Delete(h Hash) error {
 	// Attempt to remove empty fan-out directory (ignored if non-empty)
 	_ = os.Remove(dir)
 	return nil
+}
+
+func (s *DiskStore) deleteIfOlderThan(h Hash, cutoff time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !cutoff.IsZero() {
+		hexHash := hex.EncodeToString(h[:])
+		path := filepath.Join(s.root, hexHash[:2], hexHash[2:])
+		fi, err := os.Stat(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return false, err
+		}
+		if !fi.ModTime().Before(cutoff) {
+			return false, nil
+		}
+	}
+	if err := s.deleteLocked(h); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Objects returns all valid object hashes stored in the DiskStore.

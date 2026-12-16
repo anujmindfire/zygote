@@ -56,7 +56,8 @@ type EffectParams struct {
 	ThreadID string `json:"thread_id,omitempty"` // alias for actor
 }
 
-// GetActor returns the actor identifier or thread_id if specified.
+// GetActor returns the actor identifier, falling back to thread_id when actor is empty.
+// When both actor and thread_id are non-empty, actor takes precedence.
 func (p *EffectParams) GetActor() string {
 	if p.Actor != "" {
 		return p.Actor
@@ -77,23 +78,15 @@ type StepParams struct {
 	Actor    string `json:"actor,omitempty"`
 	ThreadID string `json:"thread_id,omitempty"` // alias for actor
 	ParentID *int   `json:"parent_id,omitempty"`
-	Parent   *int   `json:"parent,omitempty"`    // alias for parent_id
 }
 
-// GetActor returns the actor identifier or thread_id if specified.
+// GetActor returns the actor identifier, falling back to thread_id when actor is empty.
+// When both actor and thread_id are non-empty, actor takes precedence.
 func (p *StepParams) GetActor() string {
 	if p.Actor != "" {
 		return p.Actor
 	}
 	return p.ThreadID
-}
-
-// GetParentID returns the parent step ID if specified.
-func (p *StepParams) GetParentID() *int {
-	if p.ParentID != nil {
-		return p.ParentID
-	}
-	return p.Parent
 }
 
 // StepResult payload.

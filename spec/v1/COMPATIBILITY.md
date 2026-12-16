@@ -1,7 +1,7 @@
 # Compatibility Policy — spec/v1
 
-**Version:** 1.0  
-**License:** CC-BY-4.0  
+**Version:** 1.0
+**License:** CC-BY-4.0
 
 ---
 

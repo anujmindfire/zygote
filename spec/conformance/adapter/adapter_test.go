@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mindfire/zygote/source"
-	"github.com/mindfire/zygote/source/conformance"
-	"github.com/mindfire/zygote/source/localdir"
+	"github.com/mindfire-test/zygote/source"
+	"github.com/mindfire-test/zygote/source/conformance"
+	"github.com/mindfire-test/zygote/source/localdir"
 )
 
 type specLocalDirFactory struct{}
 
-func (f *specLocalDirFactory) Name() string               { return "spec-localdir" }
-func (f *specLocalDirFactory) ExpectedTier() source.Tier  { return source.TierA }
+func (f *specLocalDirFactory) Name() string              { return "spec-localdir" }
+func (f *specLocalDirFactory) ExpectedTier() source.Tier { return source.TierA }
 func (f *specLocalDirFactory) Capabilities() conformance.Capabilities {
 	return conformance.Capabilities{
 		PreservesPermissionsOnLoad:  true,
