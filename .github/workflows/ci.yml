@@ -9,7 +9,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
       - name: Check Conventional Commits and DCO sign-off
@@ -33,8 +33,8 @@ jobs:
   bench:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
         with:
           go-version: '1.26.12'
       - name: Run bundle import benchmark
@@ -42,12 +42,12 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
         with:
           go-version: '1.26.12'
       - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v7
+        uses: golangci/golangci-lint-action@v9
         with:
           version: v2.9.0
       - name: Ensure golangci-lint is on PATH
@@ -58,8 +58,15 @@ jobs:
               echo "$(dirname "$lint_bin")" >> "$GITHUB_PATH"
             fi
           fi
+      - name: Cache pre-commit environments
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
       - name: Run pre-commit hooks
-        uses: pre-commit/action@v3.0.1
+        run: |
+          python3 -m pip install --quiet pre-commit
+          pre-commit run --all-files --show-diff-on-failure --color=always
       - name: Verify go.mod and go.sum are tidy
         run: |
           go mod tidy
@@ -80,7 +87,7 @@ jobs:
   docker-smoke:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Build and smoke-test non-root Docker image (NFR-5.5)
         run: |
           docker build -t zygote:ci .
@@ -89,28 +96,28 @@ jobs:
   release-dry-run:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: '1.26.12'
       - name: Verify GoReleaser snapshot build
-        uses: goreleaser/goreleaser-action@v6
+        uses: goreleaser/goreleaser-action@v7
         with:
           version: v2.8.2
           args: release --snapshot --clean --skip=publish
   clients:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
         with:
           go-version: '1.26.12'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
       - name: Test Python client
@@ -127,8 +134,8 @@ jobs:
   cross-os-record:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
         with:
           go-version: '1.26.12'
       - name: Record bundle on macOS
@@ -155,7 +162,7 @@ jobs:
           PY
           ./zyg record --dir /tmp/cross-os-work --agent "python3 /tmp/cross-os-agent.py" -o /tmp/cross-os-run.zip
       - name: Upload macOS bundle artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: macos-recorded-bundle
           path: |
@@ -166,12 +173,12 @@ jobs:
     needs: cross-os-record
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
         with:
           go-version: '1.26.12'
       - name: Download macOS bundle artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: macos-recorded-bundle
           path: /tmp/cross-os
