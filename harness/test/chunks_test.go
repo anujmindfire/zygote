@@ -154,14 +154,24 @@ func TestHarnessHandlerWithoutChunkSupportRejectsChunks(t *testing.T) {
 		chunkedLine(t, 1, "model", "p", "abcd", []int{2, 2}),
 		effectLine(t, 2, "model", "p", "abcd"),
 	)
+	if err == nil {
+		t.Fatal("expected Serve to fail closed when handler does not support chunks (FR-6.3)")
+	}
+	if len(replies) == 0 || replies[0].Error == nil || replies[0].Error.Code != harness.ErrInvalidParams {
+		t.Fatalf("expected ErrInvalidParams, got %+v", replies)
+	}
+	if h.calls != 0 {
+		t.Fatalf("subsequent effect must not execute after fatal protocol error, calls=%d", h.calls)
+	}
+
+	// Plain effect without chunks still works on plainHandler.
+	h2 := &plainHandler{}
+	replies2, err := serveReplies(t, h2, effectLine(t, 2, "model", "p", "abcd"))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("plain effect failed: %v", err)
 	}
-	if replies[0].Error == nil || replies[0].Error.Code != harness.ErrInvalidParams {
-		t.Fatalf("expected ErrInvalidParams, got %+v", replies[0])
-	}
-	if replies[1].Result == nil || string(replies[1].Result.Value) != "abcd" || h.calls != 1 {
-		t.Fatalf("plain effect must still work: %+v calls=%d", replies[1], h.calls)
+	if len(replies2) != 1 || replies2[0].Result == nil || string(replies2[0].Result.Value) != "abcd" || h2.calls != 1 {
+		t.Fatalf("plain effect must still work: %+v calls=%d", replies2, h2.calls)
 	}
 }
 

@@ -206,6 +206,9 @@ func TestGC_ConcurrencySafety(t *testing.T) {
 
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
+	errCh := make(chan error, 64)
+	var writtenMu sync.Mutex
+	var written []vfs.Hash
 
 	// Writer goroutine simulating active recording run (NFR-3.4)
 	wg.Add(1)
@@ -218,7 +221,14 @@ func TestGC_ConcurrencySafety(t *testing.T) {
 				return
 			default:
 				data := []byte{byte(i), byte(i >> 8), 0xAA, 0xBB}
-				_, _ = store.Put(data)
+				h, err := store.Put(data)
+				if err != nil {
+					errCh <- err
+					return
+				}
+				writtenMu.Lock()
+				written = append(written, h)
+				writtenMu.Unlock()
 				i++
 				time.Sleep(time.Millisecond)
 			}
@@ -231,10 +241,13 @@ func TestGC_ConcurrencySafety(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 5; i++ {
-				_, _ = vfs.GC(ctx, store, nil, vfs.GCOptions{
+				if _, err := vfs.GC(ctx, store, nil, vfs.GCOptions{
 					DryRun:      false,
-					GracePeriod: 100 * time.Millisecond,
-				})
+					GracePeriod: 5 * time.Second,
+				}); err != nil {
+					errCh <- err
+					return
+				}
 				time.Sleep(5 * time.Millisecond)
 			}
 		}()
@@ -244,6 +257,19 @@ func TestGC_ConcurrencySafety(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	close(stop)
 	wg.Wait()
+	close(errCh)
+
+	for err := range errCh {
+		t.Fatalf("concurrent Put/GC error: %v", err)
+	}
+	if len(written) == 0 {
+		t.Fatal("expected writer goroutine to write at least one object")
+	}
+	for _, h := range written {
+		if _, ok := store.Get(h); !ok {
+			t.Fatalf("recently written object %x was prematurely deleted by GC within grace period", h[:4])
+		}
+	}
 }
 
 func TestGC_MissingBlockFailsafe(t *testing.T) {
@@ -320,6 +346,9 @@ func TestGC_RechecksGracePeriodBeforeDelete(t *testing.T) {
 	}
 	if res.DeletedObjects != 0 {
 		t.Fatalf("expected 0 deletions after grace-period refresh, got %d", res.DeletedObjects)
+	}
+	if res.ReclaimedBytes != 0 {
+		t.Fatalf("expected 0 ReclaimedBytes when 0 objects deleted, got %d", res.ReclaimedBytes)
 	}
 	if _, ok := mem.Get(orphanHash); !ok {
 		t.Fatal("concurrently refreshed object was unexpectedly deleted")

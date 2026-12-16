@@ -68,6 +68,9 @@ func (s *session) resolve(p string) (string, error) {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("path %q is outside the allowed root", p)
 	}
+	if err := s.rejectSymlinks(abs); err != nil {
+		return "", err
+	}
 	return abs, nil
 }
 
@@ -97,23 +100,20 @@ func (s *session) rejectSymlinks(abs string) error {
 }
 
 func (s *session) stepSnapshot(n int) (trace.Step, vfs.Snapshot, error) {
-	steps := s.rec.Recording().Steps
-	if n < 0 || n >= len(steps) {
-		return trace.Step{}, vfs.Snapshot{}, fmt.Errorf("step %d out of range (max %d)", n, len(steps)-1)
+	step, total, ok := s.rec.StepAt(n)
+	if !ok {
+		return trace.Step{}, vfs.Snapshot{}, fmt.Errorf("step %d out of range (max %d)", n, total-1)
 	}
-	snap, err := parseHash(steps[n].Root)
+	snap, err := parseHash(step.Root)
 	if err != nil {
 		return trace.Step{}, vfs.Snapshot{}, err
 	}
-	return steps[n], snap, nil
+	return step, snap, nil
 }
 
 func parseHash(s string) (vfs.Snapshot, error) {
-	if len(s) != 64 {
-		return vfs.Snapshot{}, fmt.Errorf("invalid world hash %q: want 64 hex characters", s)
-	}
-	var h vfs.Hash
-	if _, err := hex.Decode(h[:], []byte(s)); err != nil {
+	h, err := vfs.ParseHash(s)
+	if err != nil {
 		return vfs.Snapshot{}, fmt.Errorf("invalid world hash %q: %w", s, err)
 	}
 	return vfs.Snapshot{Root: h}, nil

@@ -135,17 +135,20 @@ func TestReplayContinueLiveDivergenceRedactionEncryptionAndValidation(t *testing
 		t.Fatalf("encrypted replay failed (exit %d): %s%s", r.code, r.stdout, r.stderr)
 	}
 
-	// 4. Invalid CLI flags fail closed (exit 2).
-	invalidCases := [][]string{
-		{"replay", orig, "--agent", liveAgent, "--until", "1"},                                  // missing --continue-live
-		{"replay", orig, "--agent", liveAgent, "--continue-live", "-o", noOut},                  // missing --until
-		{"replay", orig, "--agent", liveAgent, "--until", "1", "--continue-live"},               // missing -o
-		{"replay", orig, "--agent", liveAgent, "--until", "99", "--continue-live", "-o", noOut}, // K out of range
-		{"replay", orig, "--agent", liveAgent, "--until", "1", "--continue-live", "-o", orig},   // overwrite original
+	// 4. Invalid CLI flag usage fails closed (exit 3 per FR-8.6); out-of-range step against bundle exits 2.
+	usageCases := [][]string{
+		{"replay", orig, "--agent", liveAgent, "--until", "1"},                                // missing --continue-live
+		{"replay", orig, "--agent", liveAgent, "--continue-live", "-o", noOut},                // missing --until
+		{"replay", orig, "--agent", liveAgent, "--until", "1", "--continue-live"},             // missing -o
+		{"replay", orig, "--agent", liveAgent, "--until", "1", "--continue-live", "-o", orig}, // overwrite original
 	}
-	for _, args := range invalidCases {
-		if r := runZygSplit(t, nil, args...); r.code != 2 {
-			t.Fatalf("args %v: exit %d, want 2: %s%s", args, r.code, r.stdout, r.stderr)
+	for _, args := range usageCases {
+		if r := runZygSplit(t, nil, args...); r.code != 3 {
+			t.Fatalf("args %v: exit %d, want 3: %s%s", args, r.code, r.stdout, r.stderr)
 		}
+	}
+	// K out of range against bundle steps is a bundle-validation error (exit 2).
+	if r := runZygSplit(t, nil, "replay", orig, "--agent", liveAgent, "--until", "99", "--continue-live", "-o", noOut); r.code != 2 {
+		t.Fatalf("out-of-range step: exit %d, want 2: %s%s", r.code, r.stdout, r.stderr)
 	}
 }

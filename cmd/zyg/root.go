@@ -103,7 +103,7 @@ func execute(args []string, stdout, stderr io.Writer) int {
 			return exitErr.code
 		}
 		app.errorf("Error: %v\n", err)
-		return 1
+		return 3
 	}
 	return 0
 }

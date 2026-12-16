@@ -106,8 +106,7 @@
         "required": [
           "seq",
           "op",
-          "key",
-          "value"
+          "key"
         ],
         "properties": {
           "seq": {

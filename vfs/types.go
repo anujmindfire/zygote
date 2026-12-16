@@ -1,10 +1,26 @@
 // Package vfs provides vfs.
 package vfs
 
-import "time"
+import (
+	"encoding/hex"
+	"fmt"
+	"time"
+)
 
 // Hash is a 32-byte BLAKE3 root hash.
 type Hash [32]byte
+
+// ParseHash decodes a 64-character hexadecimal string into a 32-byte BLAKE3 Hash.
+func ParseHash(s string) (Hash, error) {
+	var h Hash
+	if len(s) != len(h)*2 {
+		return h, fmt.Errorf("invalid hash length: got %d hex chars, want %d", len(s), len(h)*2)
+	}
+	if _, err := hex.Decode(h[:], []byte(s)); err != nil {
+		return Hash{}, fmt.Errorf("invalid hex hash: %w", err)
+	}
+	return h, nil
+}
 
 // Snapshot represents a world state at a point in time.
 type Snapshot struct {

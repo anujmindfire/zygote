@@ -2,7 +2,6 @@ package trace
 
 import (
 	"context"
-	"encoding/hex"
 	"fmt"
 
 	"github.com/mindfire-test/zygote/journal"
@@ -14,12 +13,18 @@ import (
 // recorded world snapshot is verified and restored from the bundle (FR-3.3, FR-3.4).
 func (r *RunRecorder) Input(name string, loader func(w *vfs.World) error) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	staged := vfs.Fork(r.store, r.world.Snapshot())
+	r.mu.Unlock()
+
 	if loader != nil {
-		if err := loader(r.world); err != nil {
+		if err := loader(staged); err != nil {
 			return err
 		}
 	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.world = staged
 	r.addStepWithParentLocked(name, "", nil, map[string]string{"kind": "input"})
 	return nil
 }
@@ -33,12 +38,10 @@ func (r *RunRecorder) Rewind(step int) error {
 		return fmt.Errorf("rewind step %d out of range [0, %d]", step, len(r.steps)-1)
 	}
 	target := r.steps[step]
-	hBytes, err := hex.DecodeString(target.Root)
-	if err != nil || len(hBytes) != len(vfs.Hash{}) {
+	h, err := vfs.ParseHash(target.Root)
+	if err != nil {
 		return fmt.Errorf("invalid root hash at step %d", step)
 	}
-	var h vfs.Hash
-	copy(h[:], hBytes)
 	snap := vfs.Snapshot{Root: h}
 	if err := vfs.Verify(context.Background(), r.store, snap); err != nil {
 		return fmt.Errorf("verifying rewind step %d: %w", step, err)
@@ -93,16 +96,14 @@ func (r *RunReplayer) Input(name string, _ func(w *vfs.World) error) (Check, err
 
 func (r *RunReplayer) restoreInputStep(idx int) (Check, error) {
 	s := r.allSteps[idx]
-	hBytes, err := hex.DecodeString(s.Root)
-	if err != nil || len(hBytes) != len(vfs.Hash{}) {
+	h, err := vfs.ParseHash(s.Root)
+	if err != nil {
 		return Check{}, &journal.DivergenceError{
 			Class:   journal.ClassMissingObject,
 			Message: fmt.Sprintf("invalid input snapshot hash at step %d", s.N),
 			Step:    s.N,
 		}
 	}
-	var h vfs.Hash
-	copy(h[:], hBytes)
 	snap := vfs.Snapshot{Root: h}
 	if err := vfs.Verify(context.Background(), r.store, snap); err != nil {
 		return Check{}, &journal.DivergenceError{

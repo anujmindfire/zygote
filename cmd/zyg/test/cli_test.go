@@ -568,8 +568,8 @@ else:
 	if err == nil {
 		t.Fatal("expected failure on malformed flag")
 	}
-	if cmdBadFormat.ProcessState.ExitCode() != 2 {
-		t.Fatalf("expected exit code 2 on malformed flag, got %d", cmdBadFormat.ProcessState.ExitCode())
+	if cmdBadFormat.ProcessState.ExitCode() != 3 {
+		t.Fatalf("expected exit code 3 on malformed flag, got %d", cmdBadFormat.ProcessState.ExitCode())
 	}
 	if !strings.Contains(string(outBadFormat), "invalid --substitute format") {
 		t.Fatalf("unexpected error message: %s", string(outBadFormat))
@@ -581,8 +581,8 @@ else:
 	if err == nil {
 		t.Fatal("expected failure on missing file")
 	}
-	if cmdMissingFile.ProcessState.ExitCode() != 2 {
-		t.Fatalf("expected exit code 2 on missing file, got %d", cmdMissingFile.ProcessState.ExitCode())
+	if cmdMissingFile.ProcessState.ExitCode() != 3 {
+		t.Fatalf("expected exit code 3 on missing file, got %d", cmdMissingFile.ProcessState.ExitCode())
 	}
 	if !strings.Contains(string(outMissingFile), "error reading substitution file") {
 		t.Fatalf("unexpected error message: %s", string(outMissingFile))

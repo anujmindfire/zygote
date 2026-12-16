@@ -101,5 +101,56 @@ class TestZygoteClient(unittest.TestCase):
         self.assertEqual(sent["params"]["actor"], "sub-1")
         self.assertEqual(sent["params"]["parent_id"], 2)
 
+    def test_handshake(self):
+        mock_res = {"jsonrpc": "2.0", "id": 1, "result": {"version": 1}}
+        client = ZygoteClient(stdin=io.StringIO(json.dumps(mock_res) + "\n"), stdout=io.StringIO())
+        self.assertEqual(client.handshake(1), 1)
+        client.close()
+
+    def test_eof_rejects_pending_and_subsequent_calls(self):
+        # Empty stdin triggers immediate EOF in reader thread.
+        client = ZygoteClient(stdin=io.StringIO(""), stdout=io.StringIO())
+        with self.assertRaises(RuntimeError):
+            client.step("never-answered")
+        # Subsequent calls after EOF must fail immediately without hanging.
+        with self.assertRaises(RuntimeError):
+            client.step("after-eof")
+
+    def test_close_wakes_pending_waiter(self):
+        import threading
+
+        class BlockingStream:
+            def __init__(self):
+                self.unblock = threading.Event()
+            def readline(self):
+                self.unblock.wait(timeout=2.0)
+                return ""
+
+        stream = BlockingStream()
+        client = ZygoteClient(stdin=stream, stdout=io.StringIO())
+        err_box = []
+
+        def worker():
+            try:
+                client.step("blocked-step")
+            except RuntimeError as e:
+                err_box.append(e)
+
+        t = threading.Thread(target=worker)
+        t.start()
+        # Wait until worker registers pending request, then close client.
+        deadline = 50
+        while deadline > 0 and len(client._pending) == 0:
+            threading.Event().wait(0.01)
+            deadline -= 1
+        client.close()
+        t.join(timeout=2.0)
+        stream.unblock.set()
+        self.assertFalse(t.is_alive(), "close() did not wake blocked pending caller")
+        self.assertEqual(len(err_box), 1)
+
+        with self.assertRaises(RuntimeError):
+            client.step("after-close")
+
 if __name__ == '__main__':
     unittest.main()

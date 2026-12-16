@@ -100,12 +100,14 @@ func GC(ctx context.Context, store Store, keep []Snapshot, opts GCOptions) (GCRe
 
 	// 3. Perform pruning (rechecking grace-period eligibility immediately before deletion)
 	deleted := make([]Hash, 0, len(candidates))
+	var actualReclaimed int64
 	deleter, hasAtomicDelete := store.(conditionalDeleter)
 	for _, c := range candidates {
 		select {
 		case <-ctx.Done():
 			result.Deleted = deleted
 			result.DeletedObjects = len(deleted)
+			result.ReclaimedBytes = actualReclaimed
 			return result, ctx.Err()
 		default:
 		}
@@ -120,6 +122,7 @@ func GC(ctx context.Context, store Store, keep []Snapshot, opts GCOptions) (GCRe
 			if err != nil {
 				result.Deleted = deleted
 				result.DeletedObjects = len(deleted)
+				result.ReclaimedBytes = actualReclaimed
 				return result, fmt.Errorf("pruning object %x: %w", c.Hash, err)
 			}
 			if !removed {
@@ -134,6 +137,7 @@ func GC(ctx context.Context, store Store, keep []Snapshot, opts GCOptions) (GCRe
 					}
 					result.Deleted = deleted
 					result.DeletedObjects = len(deleted)
+					result.ReclaimedBytes = actualReclaimed
 					return result, fmt.Errorf("rechecking object %x: %w", c.Hash, err)
 				}
 				if !info.ModTime.Before(cutoff) {
@@ -143,14 +147,17 @@ func GC(ctx context.Context, store Store, keep []Snapshot, opts GCOptions) (GCRe
 			if err := store.Delete(c.Hash); err != nil {
 				result.Deleted = deleted
 				result.DeletedObjects = len(deleted)
+				result.ReclaimedBytes = actualReclaimed
 				return result, fmt.Errorf("pruning object %x: %w", c.Hash, err)
 			}
 		}
 		deleted = append(deleted, c.Hash)
+		actualReclaimed += c.Size
 	}
 
 	result.Deleted = deleted
 	result.DeletedObjects = len(deleted)
+	result.ReclaimedBytes = actualReclaimed
 	return result, nil
 }
 

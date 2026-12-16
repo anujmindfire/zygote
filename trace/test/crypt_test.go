@@ -99,7 +99,8 @@ func TestEncryptedRoundTripTwoRecipients(t *testing.T) {
 }
 
 func TestEncryptedWithoutKey(t *testing.T) {
-	path := exportSample(t, trace.WithEncryptionPassphrase("pw"))
+	id, _ := newIdentity(t)
+	path := exportSample(t, trace.WithRecipients(id.Recipient().String()))
 	_, err := trace.ImportFile(path, vfs.NewMemStore())
 	if !errors.Is(err, trace.ErrEncrypted) {
 		t.Fatalf("expected ErrEncrypted, got %v", err)
@@ -185,7 +186,8 @@ func TestEncryptedCorruptCiphertext(t *testing.T) {
 }
 
 func TestEncryptedFileLeaksNothing(t *testing.T) {
-	path := exportSample(t, trace.WithEncryptionPassphrase("pw"))
+	id, _ := newIdentity(t)
+	path := exportSample(t, trace.WithRecipients(id.Recipient().String()))
 	b, err := os.ReadFile(path) //nolint:gosec
 	if err != nil {
 		t.Fatal(err)
@@ -237,10 +239,11 @@ func TestEncryptWithoutKeyFails(t *testing.T) {
 
 func TestFailedEncryptLeavesNoFile(t *testing.T) {
 	_, rec := sampleRecording(t)
+	id, _ := newIdentity(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "run.zip")
 
-	err := trace.ExportFile(path, vfs.NewMemStore(), rec, trace.WithEncryptionPassphrase("pw"))
+	err := trace.ExportFile(path, vfs.NewMemStore(), rec, trace.WithRecipients(id.Recipient().String()))
 	if err == nil {
 		t.Fatal("expected export from a store missing objects to fail")
 	}
@@ -262,7 +265,8 @@ func TestEncryptedFilePermissions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX permission bits are not enforced on Windows")
 	}
-	path := exportSample(t, trace.WithEncryptionPassphrase("pw"))
+	id, _ := newIdentity(t)
+	path := exportSample(t, trace.WithRecipients(id.Recipient().String()))
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -287,8 +291,9 @@ func TestPlainBundleUnchangedByKeys(t *testing.T) {
 }
 
 func TestIsEncrypted(t *testing.T) {
+	id, _ := newIdentity(t)
 	plain := exportSample(t)
-	enc := exportSample(t, trace.WithEncryptionPassphrase("pw"))
+	enc := exportSample(t, trace.WithRecipients(id.Recipient().String()))
 	for path, want := range map[string]bool{plain: false, enc: true} {
 		got, err := trace.IsEncrypted(path)
 		if err != nil || got != want {

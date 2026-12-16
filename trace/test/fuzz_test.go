@@ -1,11 +1,12 @@
-package trace
+package trace_test
 
 import (
-	"archive/zip"
-	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/mindfire-test/zygote/trace"
 	"github.com/mindfire-test/zygote/vfs"
 )
 
@@ -15,20 +16,18 @@ func FuzzImportZip(f *testing.F) {
 	f.Add([]byte("PK\x03\x04corrupt"))
 
 	// Seed with a valid minimal bundle zip.
-	var valid bytes.Buffer
+	seedPath := filepath.Join(f.TempDir(), "seed.zip")
 	store := vfs.NewMemStore()
-	rec := Record(store)
+	rec := trace.Record(store)
 	rec.Step("init")
-	if err := writeZip(&valid, store, rec.Recording(), nil, nil, false); err == nil {
-		f.Add(valid.Bytes())
+	if err := trace.ExportFile(seedPath, store, rec.Recording()); err == nil {
+		if raw, rerr := os.ReadFile(seedPath); rerr == nil { //nolint:gosec // fuzz seed written inside f.TempDir()
+			f.Add(raw)
+		}
 	}
 
 	f.Fuzz(func(_ *testing.T, data []byte) {
-		zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-		if err != nil {
-			return
-		}
-		_, _ = importZip(zr, vfs.NewMemStore(), nil)
+		_, _ = trace.ImportBytes(data, vfs.NewMemStore())
 	})
 }
 
@@ -38,7 +37,7 @@ func FuzzRecordingJSON(f *testing.F) {
 	f.Add([]byte(`{"version":1,"steps":[{"n":0,"name":"init","root":""}],"effects":[]}`))
 
 	f.Fuzz(func(_ *testing.T, data []byte) {
-		var rec Recording
+		var rec trace.Recording
 		_ = json.Unmarshal(data, &rec)
 	})
 }

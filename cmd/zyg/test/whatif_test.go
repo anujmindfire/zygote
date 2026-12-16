@@ -111,20 +111,21 @@ func TestReplayWhatIfValidationFailsClosed(t *testing.T) {
 	}
 
 	cases := []struct {
-		name string
-		spec string
+		name     string
+		spec     string
+		wantCode int
 	}{
-		{"missing equals", "0"},
-		{"non-numeric seq", "abc=" + valFile},
-		{"negative seq", "-1=" + valFile},
-		{"missing file", "0=/nonexistent/whatif.txt"},
-		{"out of range seq", "99=" + valFile},
+		{"missing equals", "0", 3},
+		{"non-numeric seq", "abc=" + valFile, 3},
+		{"negative seq", "-1=" + valFile, 3},
+		{"missing file", "0=/nonexistent/whatif.txt", 3},
+		{"out of range seq", "99=" + valFile, 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			res := runZygSplit(t, nil, "replay", bundle, "--agent", good, "--substitute", tc.spec, "--json")
-			if res.code != 2 {
-				t.Fatalf("exit %d, want 2\nstdout: %s\nstderr: %s", res.code, res.stdout, res.stderr)
+			if res.code != tc.wantCode {
+				t.Fatalf("exit %d, want %d\nstdout: %s\nstderr: %s", res.code, tc.wantCode, res.stdout, res.stderr)
 			}
 			if !strings.Contains(res.stdout, `"status":"error"`) {
 				t.Fatalf("expected json error, got stdout=%q stderr=%q", res.stdout, res.stderr)

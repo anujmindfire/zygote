@@ -31,10 +31,25 @@ func NewMemStore() *MemStore {
 	}
 }
 
+var blake3Pool = sync.Pool{
+	New: func() any {
+		return blake3.New(32, nil)
+	},
+}
+
+func sumBLAKE3(b []byte) Hash {
+	h := blake3Pool.Get().(*blake3.Hasher)
+	h.Reset()
+	_, _ = h.Write(b)
+	var out Hash
+	h.Sum(out[:0])
+	blake3Pool.Put(h)
+	return out
+}
+
 // Put stores a blob and returns its BLAKE3 hash.
 func (s *MemStore) Put(b []byte) (Hash, error) {
-	h := blake3.Sum256(b)
-	hash := Hash(h)
+	hash := sumBLAKE3(b)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -67,6 +82,36 @@ func (s *MemStore) Get(h Hash) ([]byte, bool) {
 	clone := make([]byte, len(obj.data))
 	copy(clone, obj.data)
 	return clone, true
+}
+
+// getReadOnly returns the immutable stored slice without copying for internal VFS readers.
+func (s *MemStore) getReadOnly(h Hash) ([]byte, bool) {
+	s.mu.RLock()
+	obj, ok := s.objects[h]
+	s.mu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+	return obj.data, true
+}
+
+// putOwned stores an already-owned immutable byte slice without an extra defensive copy.
+func (s *MemStore) putOwned(b []byte) Hash {
+	hash := sumBLAKE3(b)
+
+	s.mu.Lock()
+	if obj, exists := s.objects[hash]; exists {
+		obj.modTime = time.Now()
+		s.objects[hash] = obj
+		s.mu.Unlock()
+		return hash
+	}
+	s.objects[hash] = memObject{
+		data:    b,
+		modTime: time.Now(),
+	}
+	s.mu.Unlock()
+	return hash
 }
 
 // Delete removes an object by its hash.
@@ -168,51 +213,65 @@ func (s *DiskStore) Root() string {
 
 // Put stores a blob to disk using a hash-prefixed fan-out.
 func (s *DiskStore) Put(b []byte) (Hash, error) {
-	h := blake3.Sum256(b)
-	hash := Hash(h)
+	hash := sumBLAKE3(b)
 	hexHash := hex.EncodeToString(hash[:])
 
 	dir := filepath.Join(s.root, hexHash[:2])
 	path := filepath.Join(dir, hexHash[2:])
 
 	s.mu.RLock()
-	// Check if exists
+	compressEnabled := s.compress
+	// Check if exists and refresh mtime while holding RLock so GC/Delete cannot race.
 	if _, err := os.Stat(path); err == nil {
-		s.mu.RUnlock()
 		now := time.Now()
-		_ = os.Chtimes(path, now, now)
-		return hash, nil
+		if chtErr := os.Chtimes(path, now, now); chtErr == nil {
+			s.mu.RUnlock()
+			return hash, nil
+		}
 	}
 	s.mu.RUnlock()
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	// Recheck under write lock
-	if _, err := os.Stat(path); err == nil {
-		now := time.Now()
-		_ = os.Chtimes(path, now, now)
-		return hash, nil
-	}
-
-	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // CAS fan-out directory needs standard permissions
-		return hash, err
-	}
-
-	// temp-file-and-rename for atomicity
-	var rnd [8]byte
-	_, _ = rand.Read(rnd[:])
-	tmpPath := path + ".tmp" + hex.EncodeToString(rnd[:])
-
+	// Compress outside the exclusive lock to minimize contention.
 	payload := b
-	if s.compress {
+	if compressEnabled {
 		compressed := compress.Compress(b)
 		if len(compressed) < len(b) {
 			payload = compressed
 		}
 	}
 
-	if err := os.WriteFile(tmpPath, payload, 0o444); err != nil { //nolint:gosec // immutable content-addressed object file
+	var rnd [8]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return hash, err
+	}
+	tmpPath := path + ".tmp" + hex.EncodeToString(rnd[:])
+
+	// Hold RLock across the atomic temp-file write + fsync + rename so concurrent
+	// Put/Get/Stat/Objects calls proceed in parallel while Delete/GC (which take
+	// exclusive Lock) remain strictly mutually excluded.
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // CAS fan-out directory needs standard permissions
+		return hash, err
+	}
+
+	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o444) //nolint:gosec // immutable content-addressed object file
+	if err != nil {
+		return hash, err
+	}
+	if _, err := f.Write(payload); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpPath) //nolint:errcheck,gosec // best-effort cleanup of failed temp write
+		return hash, err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpPath) //nolint:errcheck,gosec // best-effort cleanup of failed temp write
+		return hash, err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmpPath) //nolint:errcheck,gosec // best-effort cleanup of failed temp write
 		return hash, err
 	}
 
@@ -226,6 +285,14 @@ func (s *DiskStore) Put(b []byte) (Hash, error) {
 
 // Get retrieves a blob from disk by its hash, automatically decompressing if zstd-compressed.
 func (s *DiskStore) Get(h Hash) ([]byte, bool) {
+	b, err := s.getChecked(h)
+	if err != nil {
+		return nil, false
+	}
+	return b, true
+}
+
+func (s *DiskStore) getChecked(h Hash) ([]byte, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -234,22 +301,25 @@ func (s *DiskStore) Get(h Hash) ([]byte, bool) {
 
 	b, err := os.ReadFile(path) //nolint:gosec // path is derived strictly from hex-encoded BLAKE3 hash
 	if err != nil {
-		return nil, false
+		if os.IsNotExist(err) {
+			return nil, ErrMissingBlock
+		}
+		return nil, err
 	}
 
 	if compress.IsCompressed(b) {
 		if decompressed, err := compress.Decompress(b); err == nil {
 			if Hash(blake3.Sum256(decompressed)) == h {
-				return decompressed, true
+				return decompressed, nil
 			}
 		}
 	}
 
 	if Hash(blake3.Sum256(b)) == h {
-		return b, true
+		return b, nil
 	}
 
-	return nil, false
+	return nil, ErrCorruptBlock
 }
 
 // Delete removes an object file from disk by its hash.

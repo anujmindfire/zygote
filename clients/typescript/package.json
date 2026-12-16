@@ -4,9 +4,12 @@
   "description": "TypeScript client for the Zygote JSON-RPC 2.0 Harness",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc",
-    "test": "node dist/tests/test_client.js"
+    "test": "tsc -p tsconfig.test.json && node dist-test/tests/test_client.js"
   },
   "author": "Mindfire",
   "license": "Apache-2.0",

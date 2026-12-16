@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"strconv"
+	"sync"
 
 	"github.com/mindfire-test/zygote/journal"
 	"github.com/mindfire-test/zygote/vfs"
@@ -20,6 +21,7 @@ const (
 // ContinuationRunner replays a recording purely up to step K, then switches to
 // live recording mode from step K onwards (SRS FR-5.10).
 type ContinuationRunner struct {
+	mu           sync.Mutex
 	store        vfs.Store
 	bundle       *Bundle
 	replayer     *RunReplayer
@@ -56,7 +58,7 @@ func ContinueFromStep(store vfs.Store, bundle *Bundle, untilStep int, sourceBund
 
 	// Step 0 is already initialized by Replay; if untilStep == 0, enter live mode immediately.
 	if untilStep == 0 {
-		if err := c.enterLive(); err != nil {
+		if err := c.enterLiveLocked(); err != nil {
 			return nil, err
 		}
 	}
@@ -65,6 +67,8 @@ func ContinueFromStep(store vfs.Store, bundle *Bundle, untilStep int, sourceBund
 
 // IsLive reports whether the runner has passed step K and is recording live effects.
 func (c *ContinuationRunner) IsLive() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return c.live
 }
 
@@ -75,6 +79,8 @@ func (c *ContinuationRunner) UntilStep() int {
 
 // World returns the active VFS world (replayer world before K, recorder world after K).
 func (c *ContinuationRunner) World() *vfs.World {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.live {
 		return c.recorder.World()
 	}
@@ -94,6 +100,8 @@ func (c *ContinuationRunner) Effect(op, key string, liveFn func() ([]byte, error
 // effect after step K. In auto-step mode, if a tool effect closes step K during replay,
 // the runner transitions to live mode immediately after verifying step K.
 func (c *ContinuationRunner) EffectChunks(op, key string, liveFn func() ([]byte, []int, error)) ([]byte, []int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.live {
 		val, chunks, _, err := c.recorder.recordEffectChunksWithActor("", op, key, liveFn)
 		if err != nil {
@@ -108,8 +116,11 @@ func (c *ContinuationRunner) EffectChunks(op, key string, liveFn func() ([]byte,
 	}
 
 	// In auto-step mode, a tool effect may have just closed and verified untilStep.
-	if c.replayer.stepIdx > c.untilStep {
-		if err := c.enterLive(); err != nil {
+	c.replayer.mu.Lock()
+	curStepIdx := c.replayer.stepIdx
+	c.replayer.mu.Unlock()
+	if curStepIdx > c.untilStep {
+		if err := c.enterLiveLocked(); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -119,6 +130,8 @@ func (c *ContinuationRunner) EffectChunks(op, key string, liveFn func() ([]byte,
 // Step verifies a step against the recording while at or before step K, or records
 // a new live step once in live mode.
 func (c *ContinuationRunner) Step(name string) (Check, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.live {
 		c.recorder.Step(name)
 		snap := c.recorder.World().Snapshot()
@@ -137,7 +150,7 @@ func (c *ContinuationRunner) Step(name string) (Check, error) {
 		return chk, err
 	}
 	if chk.N >= c.untilStep {
-		if err := c.enterLive(); err != nil {
+		if err := c.enterLiveLocked(); err != nil {
 			return chk, err
 		}
 	}
@@ -146,25 +159,52 @@ func (c *ContinuationRunner) Step(name string) (Check, error) {
 
 // CheckReached returns a step-mismatch divergence if the agent exited before reaching step K.
 func (c *ContinuationRunner) CheckReached() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.live {
 		return nil
 	}
+	c.replayer.mu.Lock()
+	curStepIdx := c.replayer.stepIdx
+	c.replayer.mu.Unlock()
 	return &journal.DivergenceError{
 		Class:   journal.ClassStepMismatch,
-		Message: fmt.Sprintf("agent stopped after step %d before reaching continuation step %d", c.replayer.stepIdx-1, c.untilStep),
-		Step:    c.replayer.stepIdx,
+		Message: fmt.Sprintf("agent stopped after step %d before reaching continuation step %d", curStepIdx-1, c.untilStep),
+		Step:    curStepIdx,
 	}
 }
 
 // Finish flushes any trailing auto-step on the live recorder.
 func (c *ContinuationRunner) Finish() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.live && c.recorder != nil {
 		c.recorder.Finish()
 	}
 }
 
 // Recording returns the combined Recording (replayed steps 0..K + live steps K+1..N).
+// If live mode has not been entered yet, it returns the replayed prefix only.
 func (c *ContinuationRunner) Recording() Recording {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.recorder == nil {
+		c.replayer.mu.Lock()
+		stepIdx := c.replayer.stepIdx
+		consumed := c.replayer.effects
+		c.replayer.mu.Unlock()
+		rec := c.bundle.Recording
+		allSteps := rec.AllSteps()
+		if stepIdx > len(allSteps) {
+			stepIdx = len(allSteps)
+		}
+		rec.Steps = append([]Step(nil), allSteps[:stepIdx]...)
+		if consumed > len(rec.Effects) {
+			consumed = len(rec.Effects)
+		}
+		rec.Effects = append([]journal.Entry(nil), rec.Effects[:consumed]...)
+		return rec
+	}
 	rec := c.recorder.Recording()
 	if c.bundle.Recording.Fidelity != nil {
 		f := *c.bundle.Recording.Fidelity
@@ -174,14 +214,16 @@ func (c *ContinuationRunner) Recording() Recording {
 	return rec
 }
 
-func (c *ContinuationRunner) enterLive() error {
+func (c *ContinuationRunner) enterLiveLocked() error {
 	if c.live {
 		return nil
 	}
 
 	// Resolve all replayed effects consumed up to step K into raw bytes so the new
 	// recording's journal is self-contained (including any CAS-spilled prefix effects).
+	c.replayer.mu.Lock()
 	consumed := c.replayer.effects
+	c.replayer.mu.Unlock()
 	if consumed > len(c.bundle.Recording.Effects) {
 		consumed = len(c.bundle.Recording.Effects)
 	}

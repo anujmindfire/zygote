@@ -14,20 +14,28 @@ class HarnessError(Exception):
 
 
 class ZygoteClient:
-    def __init__(self, stdin=sys.stdin, stdout=sys.stdout):
-        self._stdin = stdin
-        self._stdout = stdout
+    def __init__(self, stdin=None, stdout=None):
+        self._stdin = sys.stdin if stdin is None else stdin
+        self._stdout = sys.stdout if stdout is None else stdout
         self._id_counter = 0
         self._lock = threading.Lock()
         self._pending = {}
         self._unclaimed = {}
         self._reader_thread = None
         self._closed = False
+        self._eof = False
 
     def _ensure_reader(self):
-        if self._reader_thread is None:
+        if self._reader_thread is None and not self._closed and not self._eof:
             self._reader_thread = threading.Thread(target=self._reader_loop, daemon=True)
             self._reader_thread.start()
+
+    def _fail_pending_locked(self, message: str):
+        for req_id, (event, result_box) in list(self._pending.items()):
+            if "response" not in result_box and "error" not in result_box:
+                result_box["error"] = RuntimeError(message)
+            event.set()
+        self._pending.clear()
 
     def _reader_loop(self):
         while not self._closed:
@@ -60,12 +68,13 @@ class ZygoteClient:
                 break
 
         with self._lock:
-            for req_id, (event, result_box) in list(self._pending.items()):
-                result_box["error"] = RuntimeError("Zygote harness connection closed")
-                event.set()
+            self._eof = True
+            self._fail_pending_locked("Zygote harness connection closed")
 
     def _call(self, method: str, params: Dict[str, Any]) -> Any:
         with self._lock:
+            if self._closed:
+                raise RuntimeError("Zygote harness connection closed")
             self._ensure_reader()
             self._id_counter += 1
             req_id = self._id_counter
@@ -75,6 +84,8 @@ class ZygoteClient:
             if req_id in self._unclaimed:
                 result_box["response"] = self._unclaimed.pop(req_id)
                 event.set()
+            elif self._eof:
+                raise RuntimeError("Zygote harness connection closed")
             else:
                 self._pending[req_id] = (event, result_box)
 
@@ -137,4 +148,6 @@ class ZygoteClient:
         return b""
 
     def close(self):
-        self._closed = True
+        with self._lock:
+            self._closed = True
+            self._fail_pending_locked("Zygote harness connection closed")

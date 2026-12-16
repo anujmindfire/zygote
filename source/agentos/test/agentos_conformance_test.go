@@ -1,4 +1,4 @@
-package agentos
+package agentos_test
 
 import (
 	"os"

@@ -2,13 +2,25 @@ package harness
 
 import (
 	"encoding/hex"
+	"fmt"
 
 	"github.com/mindfire-test/zygote/trace"
 )
 
+// ProtocolVersion is the supported JSON-RPC harness protocol version.
+const ProtocolVersion = 1
+
+func negotiateProtocolVersion(version int) (int, error) {
+	if version != ProtocolVersion {
+		return 0, fmt.Errorf("unsupported harness protocol version %d (supported: %d)", version, ProtocolVersion)
+	}
+	return ProtocolVersion, nil
+}
+
 // RecordHandler bridges the JSON-RPC interface to a trace.RunRecorder.
 type RecordHandler struct {
-	r *trace.RunRecorder
+	r               *trace.RunRecorder
+	materialiseRoot string
 }
 
 // NewRecordHandler creates a new handler for recording.
@@ -16,9 +28,14 @@ func NewRecordHandler(r *trace.RunRecorder) *RecordHandler {
 	return &RecordHandler{r: r}
 }
 
-// Handshake validates version.
-func (h *RecordHandler) Handshake(_ int) (int, error) {
-	return 1, nil // we support v1
+// SetMaterialiseRoot confines materialise RPC targets to root (NFR-4.1).
+func (h *RecordHandler) SetMaterialiseRoot(root string) {
+	h.materialiseRoot = root
+}
+
+// Handshake validates the negotiated protocol version (FR-6.5).
+func (h *RecordHandler) Handshake(version int) (int, error) {
+	return negotiateProtocolVersion(version)
 }
 
 // Effect records the effect and returns the value back to the agent.

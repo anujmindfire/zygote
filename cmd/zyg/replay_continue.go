@@ -30,18 +30,18 @@ func runReplayContinueLive(app *cliApp, opts replayOptions, bundlePath string, e
 	}
 
 	if opts.until < 0 {
-		return fail(2, "--continue-live requires --until <step> (non-negative)")
+		return fail(3, "--continue-live requires --until <step> (non-negative)")
 	}
 	if opts.out == "" {
-		return fail(2, "--continue-live requires -o/--out <new.zip>")
+		return fail(3, "--continue-live requires -o/--out <new.zip>")
 	}
 	if filepath.Clean(opts.out) == filepath.Clean(bundlePath) {
-		return fail(2, "output bundle path must differ from input bundle path (original bundle is never modified)")
+		return fail(3, "output bundle path must differ from input bundle path (original bundle is never modified)")
 	}
 
 	exportOpts, err := opts.enc.exportOptions()
 	if err != nil {
-		return fail(2, err.Error())
+		return fail(3, err.Error())
 	}
 
 	store := vfs.NewMemStore()
@@ -69,6 +69,7 @@ func runReplayContinueLive(app *cliApp, opts replayOptions, bundlePath string, e
 	}
 
 	srv := harness.NewServer(stdoutPipe, stdinPipe, harness.NewContinueHandler(cont))
+	srv.SetRequireHandshake(true)
 	srvErr := srv.Serve()
 	_ = stdinPipe.Close()
 	if srvErr != nil || runCtx.Err() != nil {

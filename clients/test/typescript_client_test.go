@@ -22,12 +22,12 @@ func TestTypescriptClientParity(t *testing.T) {
 	tsClientDir := filepath.Join(cwd, "..", "typescript")
 
 	// Ensure the typescript package is built
-	if _, err := os.Stat(filepath.Join(tsClientDir, "dist", "src", "index.js")); err != nil {
+	if _, err := os.Stat(filepath.Join(tsClientDir, "dist", "index.js")); err != nil {
 		t.Skip("TypeScript package not built. Run 'npm run build' first.")
 	}
 
 	script := `
-const { ZygoteClient } = require(process.env.TS_CLIENT_DIR + '/dist/src/index.js');
+const { ZygoteClient } = require(process.env.TS_CLIENT_DIR + '/dist/index.js');
 
 console.log("Starting TS agent...");
 

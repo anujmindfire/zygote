@@ -23,9 +23,9 @@ func NewContinueHandler(c *trace.ContinuationRunner) *ContinueHandler {
 	return &ContinueHandler{c: c}
 }
 
-// Handshake validates version.
-func (h *ContinueHandler) Handshake(_ int) (int, error) {
-	return 1, nil
+// Handshake validates the negotiated protocol version (FR-6.5).
+func (h *ContinueHandler) Handshake(version int) (int, error) {
+	return negotiateProtocolVersion(version)
 }
 
 // Mode reports "live" once the continuation point K has been reached, and "replay" before then.

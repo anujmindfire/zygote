@@ -5,7 +5,10 @@ import (
 	"cmp"
 	"encoding/binary"
 	"errors"
+	"math"
 	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"lukechampine.com/blake3"
 )
@@ -55,7 +58,9 @@ func (t Tree) Encode() []byte {
 	return b
 }
 
-// DecodeTree deserializes the canonical binary format into a Tree.
+// DecodeTree deserializes the canonical binary format into a Tree, enforcing
+// SPEC §2.2–§2.3 canonical invariants (strictly ascending unique UTF-8 names,
+// valid entry kinds, non-negative sizes, zero directory size, no trailing bytes).
 func DecodeTree(b []byte) (Tree, error) {
 	if len(b) < 4 {
 		return nil, ErrInvalidTree
@@ -72,7 +77,9 @@ func DecodeTree(b []byte) (Tree, error) {
 		t = make(Tree, 0, count)
 	}
 
+	rawStr := string(b)
 	offset := 4
+	var prevName string
 	for i := uint32(0); i < count; i++ {
 		if offset+2 > len(b) {
 			return nil, ErrInvalidTree
@@ -85,17 +92,30 @@ func DecodeTree(b []byte) (Tree, error) {
 			return nil, ErrInvalidTree
 		}
 
-		name := string(b[offset : offset+int(nameLen)])
+		name := rawStr[offset : offset+int(nameLen)]
 		offset += int(nameLen)
+		if name == "" || name == "." || name == ".." || !utf8.ValidString(name) || strings.ContainsAny(name, "/\\\x00") {
+			return nil, ErrInvalidTree
+		}
+		if i > 0 && name <= prevName {
+			return nil, ErrInvalidTree
+		}
+		prevName = name
 
 		kind := Kind(b[offset])
 		offset++
+		if kind != KindFile && kind != KindDir {
+			return nil, ErrInvalidTree
+		}
 
 		mode := binary.BigEndian.Uint32(b[offset : offset+4])
 		offset += 4
 
 		size := binary.BigEndian.Uint64(b[offset : offset+8])
 		offset += 8
+		if size > math.MaxInt64 || (kind == KindDir && size != 0) {
+			return nil, ErrInvalidTree
+		}
 
 		var hash Hash
 		copy(hash[:], b[offset:offset+32])
@@ -105,9 +125,12 @@ func DecodeTree(b []byte) (Tree, error) {
 			Name: name,
 			Kind: kind,
 			Mode: mode,
-			Size: int64(size), //nolint:gosec // file size stored as 64-bit integer
+			Size: int64(size), //nolint:gosec // validated <= math.MaxInt64 above
 			Hash: hash,
 		})
+	}
+	if offset != len(b) {
+		return nil, ErrInvalidTree
 	}
 	return t, nil
 }

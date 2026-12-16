@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mindfire-test/zygote/harness"
@@ -130,8 +132,13 @@ func TestConformance_Bundles(t *testing.T) {
 				if bundle.Recording.Version != 1 {
 					t.Errorf("expected version 1, got %d", bundle.Recording.Version)
 				}
-			} else if err == nil {
-				t.Fatalf("expected bundle %s to be invalid, but ImportFile succeeded", exp.Filename)
+			} else {
+				if err == nil {
+					t.Fatalf("expected bundle %s to be invalid, but ImportFile succeeded", exp.Filename)
+				}
+				if exp.ExpectedError != "" && !strings.Contains(err.Error(), exp.ExpectedError) {
+					t.Errorf("bundle %s error %q does not contain expected %q", exp.Filename, err.Error(), exp.ExpectedError)
+				}
 			}
 		})
 	}
@@ -287,6 +294,25 @@ func TestConformance_Transcripts(t *testing.T) {
 
 					if expectedResp.JSONRPC != actualResp.JSONRPC {
 						t.Errorf("jsonrpc version mismatch: got %s, want %s", actualResp.JSONRPC, expectedResp.JSONRPC)
+					}
+					if fmt.Sprintf("%v", expectedResp.ID) != fmt.Sprintf("%v", actualResp.ID) {
+						t.Errorf("response ID mismatch: got %v, want %v", actualResp.ID, expectedResp.ID)
+					}
+					if (expectedResp.Error != nil) != (actualResp.Error != nil) {
+						t.Errorf("error presence mismatch: got %v, want %v", actualResp.Error, expectedResp.Error)
+					} else if expectedResp.Error != nil && expectedResp.Error.Code != actualResp.Error.Code {
+						t.Errorf("error code mismatch: got %d, want %d", actualResp.Error.Code, expectedResp.Error.Code)
+					}
+					if expectedResp.Error == nil && expectedResp.Result != nil {
+						if actualResp.Result == nil {
+							t.Errorf("expected non-nil result for id %v, got nil", expectedResp.ID)
+						} else {
+							wantRes, _ := json.Marshal(expectedResp.Result)
+							gotRes, _ := json.Marshal(actualResp.Result)
+							if string(wantRes) != string(gotRes) {
+								t.Errorf("result mismatch for id %v: got %s, want %s", expectedResp.ID, gotRes, wantRes)
+							}
+						}
 					}
 					idx++
 				}
