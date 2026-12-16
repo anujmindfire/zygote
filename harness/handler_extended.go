@@ -4,8 +4,13 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 
+	"github.com/mindfire-test/zygote/source"
 	"github.com/mindfire-test/zygote/source/localdir"
 	"github.com/mindfire-test/zygote/vfs"
 )
@@ -102,11 +107,62 @@ func worldFSList(w *vfs.World, p string) ([]FSEntry, error) {
 	return out, nil
 }
 
-func worldMaterialise(w *vfs.World, dir string) error {
+func worldMaterialise(w *vfs.World, dir, root string) error {
+	if strings.TrimSpace(root) == "" {
+		return fmt.Errorf("materialise root is not configured: %w", source.ErrPathEscape)
+	}
 	if dir == "" {
 		return errors.New("dir is required")
 	}
-	return localdir.New(dir).Apply(context.Background(), w)
+	if strings.ContainsRune(dir, '\x00') {
+		return errors.New("dir contains NUL byte")
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(dir), "/") {
+		if seg == ".." {
+			return source.ErrPathEscape
+		}
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	realRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return fmt.Errorf("resolving materialise root: %w", err)
+	}
+
+	var absDir string
+	if filepath.IsAbs(dir) {
+		absDir = filepath.Clean(dir)
+	} else {
+		absDir = filepath.Join(absRoot, dir)
+	}
+
+	// Check containment against both lexical absRoot and resolved realRoot
+	// (handles platforms where temp dirs live under symlinked parents like /var -> /private/var).
+	rel, err := filepath.Rel(absRoot, absDir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		rel, err = filepath.Rel(realRoot, absDir)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return source.ErrPathEscape
+		}
+	}
+
+	// Walk every path component inside realRoot and reject any symlink component.
+	target := realRoot
+	if rel != "." {
+		for _, seg := range strings.Split(rel, string(filepath.Separator)) {
+			if seg == "" || seg == "." || seg == ".." {
+				return source.ErrPathEscape
+			}
+			target = filepath.Join(target, seg)
+			fi, lerr := os.Lstat(target)
+			if lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+				return source.ErrPathEscape
+			}
+		}
+	}
+	return localdir.New(target).Apply(context.Background(), w)
 }
 
 // Input loads files into the recorded world and closes a named input step.
@@ -149,7 +205,7 @@ func (h *RecordHandler) FSList(path string) ([]FSEntry, error) {
 
 // Materialise exports the live world to a local directory.
 func (h *RecordHandler) Materialise(dir string) error {
-	return worldMaterialise(h.r.World(), dir)
+	return worldMaterialise(h.r.World(), dir, h.materialiseRoot)
 }
 
 // Done cleanly ends the recording session.
@@ -187,7 +243,7 @@ func (h *ReplayHandler) FSList(path string) ([]FSEntry, error) {
 
 // Materialise exports the replayed world to a local directory.
 func (h *ReplayHandler) Materialise(dir string) error {
-	return worldMaterialise(h.r.World(), dir)
+	return worldMaterialise(h.r.World(), dir, h.materialiseRoot)
 }
 
 // Done cleanly ends the replay session.

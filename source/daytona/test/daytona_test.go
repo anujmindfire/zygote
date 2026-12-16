@@ -179,3 +179,47 @@ func TestIntegration(t *testing.T) {
 		t.Fatalf("round trip mismatch: %q, %v", got, err)
 	}
 }
+
+type badFS struct {
+	entries []*types.FileInfo
+	listErr error
+}
+
+func (b badFS) ListFiles(_ context.Context, _ string) ([]*types.FileInfo, error) {
+	if b.listErr != nil {
+		return nil, b.listErr
+	}
+	return b.entries, nil
+}
+func (b badFS) DownloadFile(_ context.Context, _ string) ([]byte, error) { return nil, nil }
+func (b badFS) UploadFile(_ context.Context, _ []byte, _ string) error   { return nil }
+func (b badFS) CreateFolder(_ context.Context, _ string) error           { return nil }
+
+func TestLoad_ScrubsAPIKeyInErrors(t *testing.T) {
+	t.Setenv("DAYTONA_API_KEY", "daytona_secret_tok_999")
+	a := daytona.NewWithFileSystem(badFS{listErr: errors.New("denied for daytona_secret_tok_999")}, "/work")
+	err := a.Load(context.Background(), vfs.NewWorld(vfs.NewMemStore()))
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), "daytona_secret_tok_999") {
+		t.Fatalf("Load error leaked DAYTONA_API_KEY: %v", err)
+	}
+	if !strings.Contains(err.Error(), "[REDACTED]") {
+		t.Fatalf("expected [REDACTED] in error, got: %v", err)
+	}
+}
+
+func TestLoad_RejectsTraversalEntryNames(t *testing.T) {
+	for _, badName := range []string{"..", "../etc/passwd", "a/b", "a\\b", "bad\x00name", "."} {
+		t.Run(badName, func(t *testing.T) {
+			a := daytona.NewWithFileSystem(badFS{
+				entries: []*types.FileInfo{{Name: badName, IsDirectory: false, Size: 4}},
+			}, "/work")
+			err := a.Load(context.Background(), vfs.NewWorld(vfs.NewMemStore()))
+			if !errors.Is(err, daytona.ErrPathEscape) {
+				t.Fatalf("Load(%q) error = %v, want ErrPathEscape", badName, err)
+			}
+		})
+	}
+}

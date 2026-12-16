@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/hex"
 	"strconv"
 
 	"github.com/mindfire-test/zygote/vfs"
@@ -36,12 +35,16 @@ func runDiff(app *cliApp, bundlePath, stepAStr, stepBStr string) int {
 	sa := bundle.Recording.Steps[stepA]
 	sb := bundle.Recording.Steps[stepB]
 
-	hA, _ := hex.DecodeString(sa.Root)
-	hB, _ := hex.DecodeString(sb.Root)
-
-	var rootA, rootB vfs.Hash
-	copy(rootA[:], hA)
-	copy(rootB[:], hB)
+	rootA, err := vfs.ParseHash(sa.Root)
+	if err != nil {
+		app.errorf("Invalid root hash at step %d: %v\n", stepA, err)
+		return 2
+	}
+	rootB, err := vfs.ParseHash(sb.Root)
+	if err != nil {
+		app.errorf("Invalid root hash at step %d: %v\n", stepB, err)
+		return 2
+	}
 
 	changes, err := vfs.Diff(store, vfs.Snapshot{Root: rootA}, vfs.Snapshot{Root: rootB})
 	if err != nil {

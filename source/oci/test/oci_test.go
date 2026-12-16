@@ -1,4 +1,4 @@
-package oci
+package oci_test
 
 import (
 	"archive/tar"
@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/mindfire-test/zygote/source"
+	"github.com/mindfire-test/zygote/source/oci"
 	"github.com/mindfire-test/zygote/vfs"
 )
 
@@ -68,11 +70,11 @@ func (r *recorded) add(req *http.Request) {
 	r.queries = append(r.queries, req.URL.Query().Get("path"))
 }
 
-func newAdapter(t *testing.T, h http.Handler) *Adapter {
+func newAdapter(t *testing.T, h http.Handler) *oci.Adapter {
 	t.Helper()
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	a, err := New(context.Background(), "c1", "/work", WithBaseURL(srv.URL), WithHTTPClient(srv.Client()))
+	a, err := oci.New(context.Background(), "c1", "/work", oci.WithBaseURL(srv.URL), oci.WithHTTPClient(srv.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +97,7 @@ func TestNew_InspectsContainer(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, err := New(context.Background(), "c1", "/work", WithBaseURL(srv.URL)); err != nil {
+	if _, err := oci.New(context.Background(), "c1", "/work", oci.WithBaseURL(srv.URL)); err != nil {
 		t.Fatal(err)
 	}
 	if len(rec.requests) != 1 || rec.requests[0] != "GET /containers/c1/json" {
@@ -110,7 +112,7 @@ func TestNew_ContainerNotFound(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := New(context.Background(), "ghost", "/work", WithBaseURL(srv.URL))
+	_, err := oci.New(context.Background(), "ghost", "/work", oci.WithBaseURL(srv.URL))
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -120,10 +122,10 @@ func TestNew_ContainerNotFound(t *testing.T) {
 }
 
 func TestNew_RequiresArguments(t *testing.T) {
-	if _, err := New(context.Background(), "", "/work"); err == nil {
+	if _, err := oci.New(context.Background(), "", "/work"); err == nil {
 		t.Fatal("expected error for empty container id")
 	}
-	if _, err := New(context.Background(), "c1", ""); err == nil {
+	if _, err := oci.New(context.Background(), "c1", ""); err == nil {
 		t.Fatal("expected error for empty root")
 	}
 }
@@ -137,7 +139,7 @@ func TestNew_DockerHostTCP(t *testing.T) {
 	defer srv.Close()
 
 	t.Setenv("DOCKER_HOST", "tcp://"+strings.TrimPrefix(srv.URL, "http://"))
-	if _, err := New(context.Background(), "c1", "/work"); err != nil {
+	if _, err := oci.New(context.Background(), "c1", "/work"); err != nil {
 		t.Fatal(err)
 	}
 	if len(rec.requests) != 1 {
@@ -162,7 +164,7 @@ func TestNew_DockerHostUnix(t *testing.T) {
 	defer srv.Close()
 
 	t.Setenv("DOCKER_HOST", "unix://"+filepath.ToSlash(sock))
-	if _, err := New(context.Background(), "c1", "/work"); err != nil {
+	if _, err := oci.New(context.Background(), "c1", "/work"); err != nil {
 		t.Fatal(err)
 	}
 	if len(rec.requests) != 1 || rec.requests[0] != "GET /containers/c1/json" {
@@ -170,30 +172,14 @@ func TestNew_DockerHostUnix(t *testing.T) {
 	}
 }
 
-func TestResolveHost(t *testing.T) {
-	t.Setenv("DOCKER_HOST", "")
-	if got := resolveHost(); got != "unix:///var/run/docker.sock" {
-		t.Fatalf("default host = %q", got)
-	}
-	t.Setenv("DOCKER_HOST", "tcp://h:1")
-	if got := resolveHost(); got != "tcp://h:1" {
-		t.Fatalf("host = %q", got)
-	}
-}
-
-func TestConnect(t *testing.T) {
-	_, base, err := connect("unix:///var/run/docker.sock")
-	if err != nil || base != "http://docker" {
-		t.Fatalf("unix: base=%q err=%v", base, err)
-	}
-	_, base, err = connect("tcp://10.0.0.1:2375")
-	if err != nil || base != "http://10.0.0.1:2375" {
-		t.Fatalf("tcp: base=%q err=%v", base, err)
-	}
+func TestConnectInvalidDockerHost(t *testing.T) {
 	for _, bad := range []string{"ftp://x", "unix://", "tcp://", "://"} {
-		if _, _, err := connect(bad); err == nil {
-			t.Fatalf("expected error for %q", bad)
-		}
+		t.Run(bad, func(t *testing.T) {
+			t.Setenv("DOCKER_HOST", bad)
+			if _, err := oci.New(context.Background(), "c1", "/work"); err == nil {
+				t.Fatalf("expected error for DOCKER_HOST=%q", bad)
+			}
+		})
 	}
 }
 
@@ -273,7 +259,7 @@ func TestLoad_PathEscape(t *testing.T) {
 			_, _ = w.Write(archive)
 		}))
 		err := a.Load(context.Background(), vfs.NewWorld(vfs.NewMemStore()))
-		if !errors.Is(err, ErrPathEscape) {
+		if !errors.Is(err, oci.ErrPathEscape) {
 			t.Fatalf("%q: err = %v", name, err)
 		}
 	}
@@ -380,15 +366,34 @@ func TestApply(t *testing.T) {
 }
 
 func TestCheckPath(t *testing.T) {
-	for _, bad := range []string{"", "/abs", "../x", "a/../../x", "a/../b", "./a"} {
-		if err := checkPath(bad); !errors.Is(err, ErrPathEscape) {
-			t.Fatalf("%q: err = %v", bad, err)
-		}
+	for _, bad := range []string{"/abs", "../x", "a/../../x", "a/../b"} {
+		t.Run(bad, func(t *testing.T) {
+			entryName := "work/" + bad
+			if strings.HasPrefix(bad, "/") {
+				entryName = bad
+			}
+			archive := buildTar(t, []tarEntry{{name: entryName, body: "x", mode: 0o644}})
+			a := newAdapter(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if okInspect(w, r) {
+					return
+				}
+				_, _ = w.Write(archive)
+			}))
+			if err := a.Load(context.Background(), vfs.NewWorld(vfs.NewMemStore())); !errors.Is(err, oci.ErrPathEscape) {
+				t.Fatalf("%q: err = %v, want ErrPathEscape", bad, err)
+			}
+		})
 	}
-	for _, good := range []string{"a", "a/b.txt", "..hidden/x"} {
-		if err := checkPath(good); err != nil {
-			t.Fatalf("%q: err = %v", good, err)
+	archive := buildTar(t, []tarEntry{{name: "work/..hidden/x", body: "ok", mode: 0o644}})
+	a := newAdapter(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if okInspect(w, r) {
+			return
 		}
+		_, _ = w.Write(archive)
+	}))
+	w := vfs.NewWorld(vfs.NewMemStore())
+	if err := a.Load(context.Background(), w); err != nil {
+		t.Fatalf("Load ..hidden/x failed: %v", err)
 	}
 }
 
@@ -430,7 +435,7 @@ func TestEngineError_PlainBodyIsCapped(t *testing.T) {
 }
 
 func TestFidelity(t *testing.T) {
-	a := &Adapter{MaxFileSize: 10, ExcludeGlobs: []string{".git"}}
+	a := &oci.Adapter{MaxFileSize: 10, ExcludeGlobs: []string{".git"}}
 	f := a.Fidelity()
 	if f.Tier != source.TierB {
 		t.Fatalf("tier = %s", f.Tier)
@@ -443,44 +448,12 @@ func TestFidelity(t *testing.T) {
 	}
 }
 
-func execInContainer(t *testing.T, a *Adapter, cmd ...string) {
+func execInContainer(t *testing.T, containerID string, cmd ...string) {
 	t.Helper()
-	ctx := context.Background()
-	create := `{"Cmd":[` + quoteAll(cmd) + `]}`
-	resp, err := a.request(ctx, http.MethodPost, a.containerEndpoint("exec"), nil, strings.NewReader(create), "application/json")
-	if err != nil {
-		t.Logf("cleanup exec create: %v", err)
-		return
+	args := append([]string{"exec", containerID}, cmd...)
+	if out, err := exec.CommandContext(context.Background(), "docker", args...).CombinedOutput(); err != nil { //nolint:gosec // integration test cleanup on user-provided container ID
+		t.Logf("cleanup docker exec: %v (%s)", err, string(out))
 	}
-	defer closeBody(resp.Body)
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-	id := between(string(raw), `"Id":"`, `"`)
-	if id == "" {
-		return
-	}
-	start, err := a.request(ctx, http.MethodPost, "/exec/"+id+"/start", nil, strings.NewReader(`{"Detach":true}`), "application/json")
-	if err != nil {
-		t.Logf("cleanup exec start: %v", err)
-		return
-	}
-	_ = start.Body.Close()
-}
-
-func quoteAll(ss []string) string {
-	parts := make([]string, len(ss))
-	for i, s := range ss {
-		parts[i] = `"` + s + `"`
-	}
-	return strings.Join(parts, ",")
-}
-
-func between(s, left, right string) string {
-	_, rest, ok := strings.Cut(s, left)
-	if !ok {
-		return ""
-	}
-	val, _, _ := strings.Cut(rest, right)
-	return val
 }
 
 func TestIntegration_RoundTrip(t *testing.T) {
@@ -493,11 +466,11 @@ func TestIntegration_RoundTrip(t *testing.T) {
 	dir := "zygote-it-" + strings.ReplaceAll(t.Name(), "/", "-") + "-" + filepath.Base(t.TempDir())
 	dir = strings.ToLower(strings.NewReplacer("_", "-", " ", "-").Replace(dir))
 
-	parent, err := New(ctx, id, "/tmp")
+	parent, err := oci.New(ctx, id, "/tmp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { execInContainer(t, parent, "rm", "-rf", "/tmp/"+dir) })
+	t.Cleanup(func() { execInContainer(t, id, "rm", "-rf", "/tmp/"+dir) })
 
 	binary := make([]byte, 1024)
 	for i := range binary {
@@ -522,7 +495,7 @@ func TestIntegration_RoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a, err := New(ctx, id, "/tmp/"+dir)
+	a, err := oci.New(ctx, id, "/tmp/"+dir)
 	if err != nil {
 		t.Fatal(err)
 	}

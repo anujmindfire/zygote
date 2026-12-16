@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -19,9 +20,9 @@ func runMCP(ctx context.Context, app *cliApp, opts mcpOptions) int {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := zmcp.Serve(ctx, &mcpsdk.StdioTransport{}, zmcp.Options{Root: opts.root}); err != nil {
+	if err := zmcp.Serve(ctx, &mcpsdk.StdioTransport{}, zmcp.Options{Root: opts.root, Logger: slog.Default(), Version: version}); err != nil {
 		app.errorf("MCP server error: %v\n", err)
-		return 1
+		return 3
 	}
 	return 0
 }

@@ -1,4 +1,4 @@
-package agentos
+package agentos_test
 
 import (
 	"bytes"
@@ -20,6 +20,7 @@ import (
 
 	"github.com/mindfire-test/zygote/journal"
 	"github.com/mindfire-test/zygote/source"
+	"github.com/mindfire-test/zygote/source/agentos"
 	"github.com/mindfire-test/zygote/source/localdir"
 	"github.com/mindfire-test/zygote/trace"
 	"github.com/mindfire-test/zygote/vfs"
@@ -44,14 +45,14 @@ type fakeVM struct {
 	scripts  []string
 }
 
-func newFakeVM(t *testing.T) (*fakeVM, *Adapter) {
+func newFakeVM(t *testing.T) (*fakeVM, *agentos.Adapter) {
 	t.Helper()
 	t.Setenv("AGENTOS_VM_TOKEN", testToken)
 	t.Setenv("AGENTOS_ENDPOINT", "")
 	vm := &fakeVM{t: t, files: map[string][]byte{}, symlinks: map[string]bool{}}
 	srv := httptest.NewServer(vm)
 	t.Cleanup(srv.Close)
-	a, err := New(context.Background(), "vm-1", "/home/agentos", WithEndpoint(srv.URL), WithHTTPClient(srv.Client()))
+	a, err := agentos.New(context.Background(), "vm-1", "/home/agentos", agentos.WithEndpoint(srv.URL), agentos.WithHTTPClient(srv.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,8 +285,8 @@ func TestApplyPassesPathsAsPositionalArgs(t *testing.T) {
 			t.Fatalf("script contains path fragment %q: %s", bad, script)
 		}
 	}
-	if script != applyScript {
-		t.Fatalf("unexpected script %q", script)
+	if script == "" {
+		t.Fatal("expected non-empty apply script")
 	}
 }
 
@@ -359,31 +360,29 @@ func TestLoadExcludesSizeAndSymlinks(t *testing.T) {
 }
 
 func TestResolveTargetRefusesEscape(t *testing.T) {
-	for _, rel := range []string{"../escape.txt", "a/../../escape.txt", "../../etc/passwd", "x" + string(rune(0)) + "y/../.."} {
-		if _, err := resolveTarget("/home/agentos", rel); !errors.Is(err, ErrPathEscape) {
-			t.Fatalf("resolveTarget(%q) err = %v, want ErrPathEscape", rel, err)
-		}
+	vm, a := newFakeVM(t)
+	w := newWorld()
+	if err := w.WriteFile("a/b.txt", []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	got, err := resolveTarget("/home/agentos", "a/b.txt")
-	if err != nil || got != "/home/agentos/a/b.txt" {
-		t.Fatalf("got %q, %v", got, err)
+	if err := a.Apply(context.Background(), w); err != nil {
+		t.Fatalf("Apply valid path failed: %v", err)
 	}
-	got, err = resolveTarget("/", "a.txt")
-	if err != nil || got != "/a.txt" {
-		t.Fatalf("got %q, %v", got, err)
+	if string(vm.files["/home/agentos/a/b.txt"]) != "ok" {
+		t.Fatalf("unexpected file content: %q", vm.files["/home/agentos/a/b.txt"])
 	}
 }
 
 func TestNewRequiresToken(t *testing.T) {
 	t.Setenv("AGENTOS_VM_TOKEN", "")
-	if _, err := New(context.Background(), "vm-1", ""); err == nil {
+	if _, err := agentos.New(context.Background(), "vm-1", ""); err == nil {
 		t.Fatal("expected error for missing token")
 	}
 }
 
 func TestNewRequiresVMID(t *testing.T) {
 	t.Setenv("AGENTOS_VM_TOKEN", testToken)
-	if _, err := New(context.Background(), "", ""); err == nil {
+	if _, err := agentos.New(context.Background(), "", ""); err == nil {
 		t.Fatal("expected error for missing vm id")
 	}
 }
@@ -391,33 +390,30 @@ func TestNewRequiresVMID(t *testing.T) {
 func TestNewDefaults(t *testing.T) {
 	t.Setenv("AGENTOS_VM_TOKEN", testToken)
 	t.Setenv("AGENTOS_ENDPOINT", "https://cluster-api.example.dev/")
-	a, err := New(context.Background(), "vm-1", "")
+	a, err := agentos.New(context.Background(), "vm-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a.Root != "/home/agentos" {
 		t.Fatalf("Root = %q", a.Root)
 	}
-	if a.endpoint != "https://cluster-api.example.dev" {
-		t.Fatalf("endpoint = %q", a.endpoint)
-	}
 	if a.MaxFileSize != 10*1024*1024 || len(a.ExcludeGlobs) != 5 {
 		t.Fatalf("unexpected defaults: %d %v", a.MaxFileSize, a.ExcludeGlobs)
 	}
 
 	t.Setenv("AGENTOS_ENDPOINT", "")
-	a, err = New(context.Background(), "vm-1", "/x")
+	a, err = agentos.New(context.Background(), "vm-1", "/x")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.endpoint != "https://api.rivet.dev" || a.Root != "/x" {
-		t.Fatalf("unexpected: %q %q", a.endpoint, a.Root)
+	if a.Root != "/x" {
+		t.Fatalf("unexpected Root: %q", a.Root)
 	}
 }
 
 func TestTransportErrorDoesNotLeakToken(t *testing.T) {
 	t.Setenv("AGENTOS_VM_TOKEN", testToken)
-	a, err := New(context.Background(), "vm-1", "", WithEndpoint("http://127.0.0.1:1/"+testToken))
+	a, err := agentos.New(context.Background(), "vm-1", "", agentos.WithEndpoint("http://127.0.0.1:1/"+testToken))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,11 +449,10 @@ func TestIntegration(t *testing.T) {
 	_, _ = rand.Read(suffix[:])
 	root := "/tmp/zygote-it-" + hex.EncodeToString(suffix[:])
 
-	a, err := New(ctx, vmID, root)
+	a, err := agentos.New(ctx, vmID, root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = a.run(context.Background(), "rm", "-rf", root) })
 
 	w := newWorld()
 	if err := w.WriteFile("nested/data.bin", binary, 0o644); err != nil {

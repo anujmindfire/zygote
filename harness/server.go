@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 )
 
 var errDone = errors.New("harness session done")
@@ -41,10 +42,12 @@ type ActorChunkedHandler interface {
 
 // Server is a JSON-RPC 2.0 server over line-delimited stdio.
 type Server struct {
-	in      io.Reader
-	out     io.Writer
-	outMu   sync.Mutex
-	handler Handler
+	in               io.Reader
+	out              io.Writer
+	outMu            sync.Mutex
+	handler          Handler
+	requireHandshake bool
+	handshook        atomic.Bool
 }
 
 // NewServer creates a new JSON-RPC stdio server.
@@ -56,12 +59,28 @@ func NewServer(in io.Reader, out io.Writer, handler Handler) *Server {
 	}
 }
 
+// SetRequireHandshake configures whether the server enforces a successful
+// handshake RPC before accepting any other method (FR-6.3, FR-6.5).
+func (s *Server) SetRequireHandshake(required bool) {
+	s.requireHandshake = required
+}
+
 // Serve reads line-by-line from the input and dispatches valid JSON-RPC 2.0 requests
 // onto per-actor FIFO queues so an actor waiting on the strict replay scheduler does
 // not block reading requests from other actors. Invalid JSON is echoed to os.Stderr.
 func (s *Server) Serve() error {
 	linesCh := make(chan []byte)
 	scanErrCh := make(chan error, 1)
+	stopCh := make(chan struct{})
+	var stopOnce sync.Once
+	stop := func() {
+		stopOnce.Do(func() {
+			close(stopCh)
+			if closer, ok := s.handler.(interface{ Close() }); ok {
+				closer.Close()
+			}
+		})
+	}
 
 	go func() {
 		defer close(linesCh)
@@ -75,7 +94,11 @@ func (s *Server) Serve() error {
 			}
 			cp := make([]byte, len(raw))
 			copy(cp, raw)
-			linesCh <- cp
+			select {
+			case linesCh <- cp:
+			case <-stopCh:
+				return
+			}
 		}
 		scanErrCh <- scanner.Err()
 	}()
@@ -83,16 +106,6 @@ func (s *Server) Serve() error {
 	queues := make(map[string]chan *Request)
 	var wg sync.WaitGroup
 	errCh := make(chan error, 1)
-	stopCh := make(chan struct{})
-	var stopOnce sync.Once
-	stop := func() {
-		stopOnce.Do(func() {
-			close(stopCh)
-			if closer, ok := s.handler.(interface{ Close() }); ok {
-				closer.Close()
-			}
-		})
-	}
 
 	drainQueues := func() {
 		for actor, ch := range queues {
@@ -172,8 +185,18 @@ func (s *Server) Serve() error {
 				continue
 			}
 
+			if req.Method == "handshake" {
+				if err := s.handleRequest(&req); err != nil {
+					stop()
+					drainQueues()
+					return err
+				}
+				continue
+			}
+
 			if req.Method == "done" {
 				drainQueues()
+				stop()
 				select {
 				case err := <-errCh:
 					if errors.Is(err, errDone) {
@@ -230,6 +253,14 @@ func requestActor(req *Request) string {
 func (s *Server) handleRequest(req *Request) error {
 	res := Response{JSONRPC: "2.0", ID: req.ID}
 
+	if s.requireHandshake && req.Method != "handshake" && !s.handshook.Load() {
+		res.Error = &Error{Code: ErrInvalidRequest, Message: fmt.Sprintf("handshake required before %s", req.Method)}
+		if req.ID != nil {
+			_ = s.sendResponse(res)
+		}
+		return fmt.Errorf("protocol error (%d): %s", res.Error.Code, res.Error.Message)
+	}
+
 	switch req.Method {
 	case "handshake":
 		var p HandshakeParams
@@ -239,13 +270,17 @@ func (s *Server) handleRequest(req *Request) error {
 			v, err := s.handler.Handshake(p.Version)
 			if err != nil {
 				res.Error = &Error{Code: ErrInternal, Message: err.Error()}
-			} else {
-				var mode string
-				if mr, ok := s.handler.(ModeReporter); ok {
-					mode = mr.Mode()
+				if req.ID != nil {
+					_ = s.sendResponse(res)
 				}
-				res.Result = HandshakeResult{Version: v, Mode: mode}
+				return err
 			}
+			s.handshook.Store(true)
+			var mode string
+			if mr, ok := s.handler.(ModeReporter); ok {
+				mode = mr.Mode()
+			}
+			res.Result = HandshakeResult{Version: v, Mode: mode}
 		}
 
 	case "effect":
@@ -341,72 +376,9 @@ func (s *Server) handleRequest(req *Request) error {
 			res.Result = result
 		}
 
-	case "fs.read":
-		eh, ok := s.handler.(ExtendedHandler)
-		if !ok {
-			res.Error = &Error{Code: ErrMethodNotFound, Message: "Handler does not support fs.read"}
-			break
-		}
-		var p FSReadParams
-		if err := json.Unmarshal(req.Params, &p); err != nil {
-			res.Error = &Error{Code: ErrInvalidParams, Message: "Invalid fs.read params"}
-		} else {
-			data, err := eh.FSRead(p.Path)
-			if err != nil {
-				res.Error = &Error{Code: ErrInternal, Message: err.Error()}
-			} else {
-				res.Result = FSReadResult{Data: data}
-			}
-		}
-
-	case "fs.write":
-		eh, ok := s.handler.(ExtendedHandler)
-		if !ok {
-			res.Error = &Error{Code: ErrMethodNotFound, Message: "Handler does not support fs.write"}
-			break
-		}
-		var p FSWriteParams
-		if err := json.Unmarshal(req.Params, &p); err != nil {
-			res.Error = &Error{Code: ErrInvalidParams, Message: "Invalid fs.write params"}
-		} else if err := eh.FSWrite(p.Path, p.Data, p.Mode); err != nil {
-			res.Error = &Error{Code: ErrInternal, Message: err.Error()}
-		} else {
-			res.Result = FSWriteResult{OK: true}
-		}
-
-	case "fs.list":
-		eh, ok := s.handler.(ExtendedHandler)
-		if !ok {
-			res.Error = &Error{Code: ErrMethodNotFound, Message: "Handler does not support fs.list"}
-			break
-		}
-		var p FSListParams
-		if len(req.Params) > 0 {
-			if err := json.Unmarshal(req.Params, &p); err != nil {
-				res.Error = &Error{Code: ErrInvalidParams, Message: "Invalid fs.list params"}
-				break
-			}
-		}
-		entries, err := eh.FSList(p.Path)
-		if err != nil {
-			res.Error = &Error{Code: ErrInternal, Message: err.Error()}
-		} else {
-			res.Result = FSListResult{Entries: entries}
-		}
-
-	case "materialise":
-		eh, ok := s.handler.(ExtendedHandler)
-		if !ok {
-			res.Error = &Error{Code: ErrMethodNotFound, Message: "Handler does not support materialise"}
-			break
-		}
-		var p MaterialiseParams
-		if err := json.Unmarshal(req.Params, &p); err != nil {
-			res.Error = &Error{Code: ErrInvalidParams, Message: "Invalid materialise params"}
-		} else if err := eh.Materialise(p.Dir); err != nil {
-			res.Error = &Error{Code: ErrInternal, Message: err.Error()}
-		} else {
-			res.Result = MaterialiseResult{OK: true}
+	case "fs.read", "fs.write", "fs.list", "materialise":
+		if err := s.handleExtendedFS(req, &res); err != nil {
+			return err
 		}
 
 	case "done":
@@ -417,14 +389,7 @@ func (s *Server) handleRequest(req *Request) error {
 		}
 		res.Result = DoneResult{OK: true}
 		if req.ID != nil {
-			out, err := json.Marshal(res)
-			if err != nil {
-				return err
-			}
-			s.outMu.Lock()
-			_, err = s.out.Write(append(out, '\n'))
-			s.outMu.Unlock()
-			if err != nil {
+			if err := s.sendResponse(res); err != nil {
 				return err
 			}
 		}
@@ -434,13 +399,82 @@ func (s *Server) handleRequest(req *Request) error {
 		res.Error = &Error{Code: ErrMethodNotFound, Message: "Method not found"}
 	}
 
-	if req.ID == nil {
-		if res.Error != nil {
-			return fmt.Errorf("fatal protocol error on notification: %s", res.Error.Message)
+	if res.Error != nil {
+		if req.ID != nil {
+			_ = s.sendResponse(res)
 		}
+		return fmt.Errorf("protocol error (%d): %s", res.Error.Code, res.Error.Message)
+	}
+	if req.ID == nil {
 		return nil
 	}
 
+	return s.sendResponse(res)
+}
+
+func (s *Server) handleExtendedFS(req *Request, res *Response) error {
+	eh, ok := s.handler.(ExtendedHandler)
+	if !ok {
+		res.Error = &Error{Code: ErrMethodNotFound, Message: "Handler does not support " + req.Method}
+		return nil
+	}
+	fail := func(code int, msg string, err error) error {
+		res.Error = &Error{Code: code, Message: msg}
+		if req.ID != nil {
+			_ = s.sendResponse(*res)
+		}
+		return err
+	}
+
+	switch req.Method {
+	case "fs.read":
+		var p FSReadParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(ErrInvalidParams, "Invalid fs.read params", fmt.Errorf("invalid fs.read params: %w", err))
+		}
+		data, err := eh.FSRead(p.Path)
+		if err != nil {
+			return fail(ErrInternal, err.Error(), err)
+		}
+		res.Result = FSReadResult{Data: data}
+
+	case "fs.write":
+		var p FSWriteParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(ErrInvalidParams, "Invalid fs.write params", fmt.Errorf("invalid fs.write params: %w", err))
+		}
+		if err := eh.FSWrite(p.Path, p.Data, p.Mode); err != nil {
+			return fail(ErrInternal, err.Error(), err)
+		}
+		res.Result = FSWriteResult{OK: true}
+
+	case "fs.list":
+		var p FSListParams
+		if len(req.Params) > 0 {
+			if err := json.Unmarshal(req.Params, &p); err != nil {
+				return fail(ErrInvalidParams, "Invalid fs.list params", fmt.Errorf("invalid fs.list params: %w", err))
+			}
+		}
+		entries, err := eh.FSList(p.Path)
+		if err != nil {
+			return fail(ErrInternal, err.Error(), err)
+		}
+		res.Result = FSListResult{Entries: entries}
+
+	case "materialise":
+		var p MaterialiseParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(ErrInvalidParams, "Invalid materialise params", fmt.Errorf("invalid materialise params: %w", err))
+		}
+		if err := eh.Materialise(p.Dir); err != nil {
+			return fail(ErrInternal, err.Error(), err)
+		}
+		res.Result = MaterialiseResult{OK: true}
+	}
+	return nil
+}
+
+func (s *Server) sendResponse(res Response) error {
 	out, err := json.Marshal(res)
 	if err != nil {
 		return err
@@ -450,6 +484,5 @@ func (s *Server) handleRequest(req *Request) error {
 	s.outMu.Lock()
 	defer s.outMu.Unlock()
 	_, err = s.out.Write(out)
-
 	return err
 }

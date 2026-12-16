@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/mindfire-test/zygote/vfs"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -85,7 +86,14 @@ func (s *session) worldRead(_ context.Context, _ *mcpsdk.CallToolRequest, in Wor
 		return nil, WorldReadOutput{}, err
 	}
 	if len(data) > s.maxRead {
-		data = data[:s.maxRead]
+		wasUTF8 := utf8.Valid(data)
+		cut := s.maxRead
+		if wasUTF8 {
+			for cut > 0 && !utf8.RuneStart(data[cut]) {
+				cut--
+			}
+		}
+		data = data[:cut]
 		out.Truncated = true
 	}
 	out.Kind = "file"

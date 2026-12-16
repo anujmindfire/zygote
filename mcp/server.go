@@ -18,6 +18,8 @@ const DefaultMaxRead = 1 << 20
 type Options struct {
 	Root    string
 	MaxRead int
+	Logger  *slog.Logger
+	Version string
 }
 
 // NewServer builds an MCP server exposing the ten zygote tools.
@@ -41,11 +43,19 @@ func NewServer(opts Options) (*mcpsdk.Server, error) {
 	if maxRead <= 0 {
 		maxRead = DefaultMaxRead
 	}
+	logger := opts.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	ver := opts.Version
+	if ver == "" {
+		ver = "v0.1.0"
+	}
 
 	s := &session{root: filepath.Clean(abs), maxRead: maxRead}
 	srv := mcpsdk.NewServer(
-		&mcpsdk.Implementation{Name: "zyg", Version: "v0.1.0"},
-		&mcpsdk.ServerOptions{Logger: slog.New(slog.NewTextHandler(os.Stderr, nil))},
+		&mcpsdk.Implementation{Name: "zyg", Version: ver},
+		&mcpsdk.ServerOptions{Logger: logger},
 	)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{Name: "run.start", Description: "Begin a recording run, optionally seeding the world from a directory under the root."}, s.runStart)

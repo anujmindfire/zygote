@@ -52,6 +52,41 @@ async function runTests() {
 
     client.close();
 
+    // 3. Test handshake, actor, parentId, and EOF rejection using PassThrough streams
+    const { PassThrough } = await import('stream');
+    const inStream = new PassThrough();
+    const outStream = new PassThrough();
+    const sent: any[] = [];
+    outStream.on('data', (chunk) => {
+        for (const line of chunk.toString().split('\n')) {
+            if (line.trim()) sent.push(JSON.parse(line));
+        }
+    });
+
+    const c2 = new ZygoteClient(inStream, outStream);
+    const hsPromise = c2.handshake(1);
+    inStream.write(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { version: 1 } }) + '\n');
+    const ver = await hsPromise;
+    assert.strictEqual(ver, 1);
+    assert.strictEqual(sent[0].method, 'handshake');
+
+    const stepActorPromise = c2.step('sub', 'worker-a', 0);
+    inStream.write(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { match: true } }) + '\n');
+    await stepActorPromise;
+    assert.strictEqual(sent[1].params.actor, 'worker-a');
+    assert.strictEqual(sent[1].params.parent_id, 0);
+
+    // 4. EOF must reject pending promises rather than hanging forever
+    const pendingOnEOF = c2.effect('model', 'k-eof', new Uint8Array([1]), 'worker-a');
+    inStream.end();
+    let eofRejected = false;
+    try {
+        await pendingOnEOF;
+    } catch (e: any) {
+        eofRejected = /EOF|closed/i.test(e.message);
+    }
+    assert.ok(eofRejected, 'Expected pending request to reject on stream EOF');
+
     // Restore stdout
     process.stdout.write = originalWrite;
     console.log("All TS tests passed.");

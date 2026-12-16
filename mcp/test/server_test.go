@@ -1,11 +1,13 @@
 package mcp_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -429,7 +431,7 @@ func TestReplayVerify(t *testing.T) {
 	s1Hash := exportTwoStepBundle(t, cs)
 
 	plain := call[mcp.ReplayVerifyOutput](t, cs, "replay.verify", mcp.ReplayVerifyInput{Bundle: "run.zip"})
-	if !plain.Valid || plain.Status != "match" || len(plain.Steps) != 2 || plain.Complete || len(plain.Checks) != 0 {
+	if plain.Valid || plain.Status != "incomplete" || len(plain.Steps) != 2 || plain.Complete || len(plain.Checks) != 0 {
 		t.Fatalf("unexpected plain verify: %+v", plain)
 	}
 
@@ -615,5 +617,40 @@ func TestInputAndBase64Effect(t *testing.T) {
 	b := importBundle(t, filepath.Join(root, "run.zip"))
 	if b.Recording.Meta["incomplete"] != "true" || !reflect.DeepEqual(b.Recording.Effects[0].Value, []byte{0xff, 0x00}) {
 		t.Fatalf("unexpected bundle: %+v", b.Recording)
+	}
+}
+
+func TestMCP_RejectsSymlinkEscapeAllTools(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	writeFile(t, filepath.Join(outside, "secret.txt"), "outside-secret")
+	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	cs := newSession(t, root, 0)
+	// run.start through symlink
+	callErr(t, cs, "run.start", mcp.RunStartInput{Dir: "escape"}, "symlink")
+
+	// Start valid run, then test run.input, run.export, replay.verify through symlink
+	call[mcp.RunStartOutput](t, cs, "run.start", mcp.RunStartInput{})
+	callErr(t, cs, "run.input", mcp.RunInputInput{Name: "in", FromDir: "escape"}, "symlink")
+	callErr(t, cs, "run.export", mcp.RunExportInput{Out: "escape/out.zip"}, "symlink")
+	callErr(t, cs, "replay.verify", mcp.ReplayVerifyInput{Bundle: "escape/run.zip"}, "symlink")
+}
+
+func TestMCP_SilentDefaultAndCustomLogger(t *testing.T) {
+	root := t.TempDir()
+	// Default Options.Logger == nil must construct cleanly using DiscardHandler.
+	srvDefault, err := mcp.NewServer(mcp.Options{Root: root})
+	if err != nil || srvDefault == nil {
+		t.Fatalf("NewServer default logger failed: %v", err)
+	}
+	// Custom logger must be accepted without error.
+	var logBuf bytes.Buffer
+	customLogger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	srvCustom, err := mcp.NewServer(mcp.Options{Root: root, Logger: customLogger})
+	if err != nil || srvCustom == nil {
+		t.Fatalf("NewServer custom logger failed: %v", err)
 	}
 }

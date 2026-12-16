@@ -118,6 +118,18 @@ func (r *RunRecorder) LastStep() (Step, bool) {
 	return r.steps[len(r.steps)-1], true
 }
 
+// StepAt returns the recorded step at index n and the total step count without
+// copying the effect journal or rebuilding the full Recording.
+func (r *RunRecorder) StepAt(n int) (Step, int, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	total := len(r.steps)
+	if n < 0 || n >= total {
+		return Step{}, total, false
+	}
+	return r.steps[n], total, true
+}
+
 // Recording returns the finalized manifest of all steps and effects.
 // Steps are structured into a hierarchical step tree (FR-3.10).
 func (r *RunRecorder) Recording() Recording {
@@ -170,26 +182,41 @@ func BuildStepTree(steps []Step) []Step {
 		}
 	}
 
+	visited := make(map[int]bool, len(steps))
 	var attachChildren func(s Step) Step
 	attachChildren = func(s Step) Step {
+		visited[s.N] = true
 		directChildren := childrenOf[s.N]
 		if len(directChildren) == 0 {
 			s.Children = nil
 			return s
 		}
-		s.Children = make([]Step, len(directChildren))
-		for i, child := range directChildren {
-			s.Children[i] = attachChildren(child)
+		var attached []Step
+		for _, child := range directChildren {
+			if visited[child.N] {
+				continue // break ParentID cycle
+			}
+			attached = append(attached, attachChildren(child))
 		}
+		s.Children = attached
 		return s
 	}
 
 	var rootSteps []Step
 	for _, s := range steps {
+		if visited[s.N] {
+			continue
+		}
 		if s.ParentID == nil {
 			rootSteps = append(rootSteps, attachChildren(s))
 		} else if _, ok := byID[*s.ParentID]; !ok {
 			// Orphan step whose parent was not found: preserve at root
+			rootSteps = append(rootSteps, attachChildren(s))
+		}
+	}
+	// Preserve any disconnected cycle nodes at root rather than dropping them.
+	for _, s := range steps {
+		if !visited[s.N] {
 			rootSteps = append(rootSteps, attachChildren(s))
 		}
 	}
@@ -225,16 +252,17 @@ func (r Recording) AllSteps() []Step {
 
 // RunReplayer orchestrates the replay of a run, checking step boundaries against a Bundle.
 type RunReplayer struct {
-	mu       sync.Mutex
-	store    vfs.Store
-	bundle   *Bundle
-	replayer *journal.Replayer
-	world    *vfs.World
-	allSteps []Step
-	stepIdx  int
-	effects  int
-	auto     bool
-	subst    *Substitution
+	mu            sync.Mutex
+	store         vfs.Store
+	bundle        *Bundle
+	replayer      *journal.Replayer
+	world         *vfs.World
+	allSteps      []Step
+	stepIdx       int
+	effects       int
+	auto          bool
+	codeUnchanged bool
+	subst         *Substitution
 }
 
 // Replay initializes a RunReplayer from a Bundle.
@@ -255,14 +283,10 @@ func ReplayWithSubstitution(store vfs.Store, bundle *Bundle, subst *Substitution
 	}
 
 	// Initialize the world at the first step
-	rootHex := allSteps[0].Root
-	hBytes, err := hex.DecodeString(rootHex)
+	h, err := vfs.ParseHash(allSteps[0].Root)
 	if err != nil {
 		return nil, fmt.Errorf("invalid root hash in bundle: %w", err)
 	}
-
-	var h vfs.Hash
-	copy(h[:], hBytes)
 	world := vfs.Fork(store, vfs.Snapshot{Root: h})
 
 	resolver := journal.WithResolver(func(e journal.Entry) ([]byte, error) {
@@ -319,14 +343,23 @@ func (r *RunReplayer) CheckComplete() error {
 			Step:    r.stepIdx,
 		}
 	}
-	if total := len(r.bundle.Recording.Effects); r.effects < total {
+	if total := len(r.bundle.Recording.Effects); max(r.effects, r.replayer.Consumed()) < total {
+		consumed := max(r.effects, r.replayer.Consumed())
 		return &journal.DivergenceError{
 			Class:   journal.ClassStepMismatch,
-			Message: fmt.Sprintf("agent stopped after consuming %d of %d recorded effects", r.effects, total),
+			Message: fmt.Sprintf("agent stopped after consuming %d of %d recorded effects", consumed, total),
 			Step:    r.stepIdx,
 		}
 	}
 	return nil
+}
+
+// SetCodeUnchanged marks the replay as executing identical agent code so that a
+// world-hash divergence after identical effects is classified as ClassUninstrumented (SRS §8.4).
+func (r *RunReplayer) SetCodeUnchanged(unchanged bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.codeUnchanged = unchanged
 }
 
 // Step verifies the current world against the next expected step in the bundle.
@@ -362,7 +395,7 @@ func (r *RunReplayer) StepWithParent(name, actor string, parentID *int) (Check, 
 		}
 	}
 
-	if expectedStep.Actor != "" && actor != "" && expectedStep.Actor != actor {
+	if expectedStep.Actor != actor {
 		return Check{}, &journal.DivergenceError{
 			Class:   journal.ClassStepMismatch,
 			Message: fmt.Sprintf("step %q expected actor %q, got %q", name, expectedStep.Actor, actor),
@@ -370,19 +403,21 @@ func (r *RunReplayer) StepWithParent(name, actor string, parentID *int) (Check, 
 		}
 	}
 
-	if expectedStep.ParentID != nil && parentID != nil && *expectedStep.ParentID != *parentID {
+	if (expectedStep.ParentID == nil) != (parentID == nil) ||
+		(expectedStep.ParentID != nil && parentID != nil && *expectedStep.ParentID != *parentID) {
 		return Check{}, &journal.DivergenceError{
 			Class:   journal.ClassStepMismatch,
-			Message: fmt.Sprintf("step %q expected parent_id %d, got %d", name, *expectedStep.ParentID, *parentID),
+			Message: fmt.Sprintf("step %q parent_id mismatch: expected %v, got %v", name, expectedStep.ParentID, parentID),
 			Step:    r.stepIdx,
 		}
 	}
 
 	actualSnap := r.world.Snapshot()
 
-	hBytes, _ := hex.DecodeString(expectedStep.Root)
-	var expectedHash vfs.Hash
-	copy(expectedHash[:], hBytes)
+	expectedHash, err := vfs.ParseHash(expectedStep.Root)
+	if err != nil {
+		return Check{}, fmt.Errorf("%w: step %d (%s)", ErrInvalidStepRoot, expectedStep.N, expectedStep.Name)
+	}
 
 	chk := Check{
 		N:        expectedStep.N,
@@ -400,8 +435,12 @@ func (r *RunReplayer) StepWithParent(name, actor string, parentID *int) (Check, 
 		if len(diffs) > 0 {
 			msg += " (diff: " + formatFileDiffs(diffs, 10) + ")"
 		}
+		class := journal.ClassWorldMismatch
+		if r.codeUnchanged || (r.bundle != nil && r.bundle.Recording.Meta["code_unchanged"] == "true") {
+			class = journal.ClassUninstrumented
+		}
 		return chk, &journal.DivergenceError{
-			Class:   journal.ClassWorldMismatch,
+			Class:   class,
 			Message: msg,
 			Step:    chk.N,
 			Diff:    diffs,

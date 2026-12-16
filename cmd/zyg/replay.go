@@ -50,7 +50,11 @@ type matchOutput struct {
 
 func (app *cliApp) writeReplayError(asJSON bool, code int, textPrefix, msg string) int {
 	if asJSON {
-		app.printf(`{"status":"error","message":%q}`+"\n", msg)
+		b, _ := json.Marshal(struct {
+			Status  string `json:"status"`
+			Message string `json:"message"`
+		}{Status: "error", Message: msg})
+		app.println(string(b))
 	} else {
 		app.errorf("%s: %s\n", textPrefix, msg)
 	}
@@ -116,7 +120,11 @@ func (app *cliApp) printReplayOutcome(asJSON bool, o replayOutcome, substOut *su
 		format = "Replay timed out: %v\n"
 	}
 	if asJSON {
-		app.printf(`{"status":"error","message":%q}`+"\n", o.errMessage())
+		b, _ := json.Marshal(struct {
+			Status  string `json:"status"`
+			Message string `json:"message"`
+		}{Status: "error", Message: o.errMessage()})
+		app.println(string(b))
 	} else {
 		app.errorf(format, o.Err)
 	}
@@ -170,12 +178,12 @@ func runReplay(app *cliApp, opts replayOptions, bundlePath string) int {
 
 	if opts.continueLive {
 		if opts.substitute != "" {
-			return app.writeReplayError(opts.json, 2, "Error", "--substitute cannot be combined with --continue-live")
+			return app.writeReplayError(opts.json, 3, "Error", "--substitute cannot be combined with --continue-live")
 		}
 		return runReplayContinueLive(app, opts, bundlePath, extraOpts...)
 	}
 	if opts.until >= 0 || opts.out != "" {
-		return app.writeReplayError(opts.json, 2, "Error", "--until and --out require --continue-live")
+		return app.writeReplayError(opts.json, 3, "Error", "--until and --out require --continue-live")
 	}
 
 	var subst *trace.Substitution
@@ -185,7 +193,7 @@ func runReplay(app *cliApp, opts replayOptions, bundlePath string) int {
 		var err error
 		subst, substOut, substFile, err = parseSubstitutionFlag(opts.substitute)
 		if err != nil {
-			return app.writeReplayError(opts.json, 2, "Error", err.Error())
+			return app.writeReplayError(opts.json, 3, "Error", err.Error())
 		}
 	}
 

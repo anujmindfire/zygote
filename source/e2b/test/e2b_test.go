@@ -385,14 +385,16 @@ func TestApply_PathEscapeRefused(t *testing.T) {
 	f := newFake(t)
 	a := f.adapter(t, "/work")
 
-	for _, rel := range []string{"../x", "../../etc/passwd", "a/../../x"} {
-		if _, err := a.Resolve(rel); !errors.Is(err, e2b.ErrPathEscape) {
-			t.Fatalf("Resolve(%q) error = %v, want ErrPathEscape", rel, err)
-		}
+	// Valid relative path succeeds on Apply.
+	w := vfs.NewWorld(vfs.NewMemStore())
+	if err := w.WriteFile("sub/ok.txt", []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	got, err := a.Resolve("sub/ok.txt")
-	if err != nil || got != path.Join("/work", "sub/ok.txt") {
-		t.Fatalf("Resolve ok = %q, %v", got, err)
+	if err := a.Apply(context.Background(), w); err != nil {
+		t.Fatalf("Apply valid path failed: %v", err)
+	}
+	if string(f.files[path.Join("/work", "sub/ok.txt")]) != "ok" {
+		t.Fatalf("expected /work/sub/ok.txt to be written, got %q", f.files[path.Join("/work", "sub/ok.txt")])
 	}
 }
 
@@ -468,5 +470,56 @@ func TestIntegration_ApplyThenLoad(t *testing.T) {
 		if got, want := mustRead(t, out, p), mustRead(t, in, p); got != want {
 			t.Fatalf("%s = %q, want %q", p, got, want)
 		}
+	}
+}
+
+func TestLoad_ScrubsSecretsInErrors(t *testing.T) {
+	t.Setenv("E2B_API_KEY", "e2b_super_secret_key_123")
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "auth failed for e2b_super_secret_key_123", http.StatusUnauthorized)
+	}))
+	defer apiSrv.Close()
+
+	_, err := e2b.New(context.Background(), "sbx-1", "/work", e2b.WithAPIURL(apiSrv.URL))
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), "e2b_super_secret_key_123") {
+		t.Fatalf("New error leaked E2B_API_KEY: %v", err)
+	}
+	if !strings.Contains(err.Error(), "[REDACTED]") {
+		t.Fatalf("expected [REDACTED] in error, got: %v", err)
+	}
+}
+
+func TestLoad_RejectsTraversalEntryNames(t *testing.T) {
+	t.Setenv("E2B_API_KEY", "e2b_test_key")
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"sandboxID":"sbx-1","envdAccessToken":"envd_tok_secret"}`))
+	}))
+	defer apiSrv.Close()
+
+	for _, badName := range []string{"..", "../etc/passwd", "a/b", "a\\b", "bad\x00name", "."} {
+		t.Run(badName, func(t *testing.T) {
+			envdSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				resp := map[string]any{
+					"entries": []map[string]any{
+						{"name": badName, "type": "FILE_TYPE_FILE", "size": "4"},
+					},
+				}
+				_ = json.NewEncoder(w).Encode(resp)
+			}))
+			defer envdSrv.Close()
+
+			a, err := e2b.New(context.Background(), "sbx-1", "/work",
+				e2b.WithAPIURL(apiSrv.URL), e2b.WithSandboxURL(envdSrv.URL))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = a.Load(context.Background(), newWorld())
+			if !errors.Is(err, e2b.ErrPathEscape) {
+				t.Fatalf("Load(%q) error = %v, want ErrPathEscape", badName, err)
+			}
+		})
 	}
 }

@@ -406,7 +406,10 @@ func (r *Replayer) ReplayChunksWithActor(actor, op, key string) ([]byte, []int, 
 
 	if r.mode == SchedulerStrict {
 		// Wait until it is this actor's turn according to the recorded interleaving schedule.
-		start := time.Now()
+		// Lazily allocate at most one timer when waiting is actually needed, keeping the
+		// uncontended fast path allocation-free and avoiding timer leaks on busy wakeups.
+		var timer *time.Timer
+		var timerCh <-chan time.Time
 		for r.globalPos < len(r.schedule) && r.schedule[r.globalPos] != norm {
 			if r.closed {
 				return nil, nil, errors.New("replayer is closed")
@@ -414,16 +417,27 @@ func (r *Replayer) ReplayChunksWithActor(actor, op, key string) ([]byte, []int, 
 			if r.divergenceErr != nil {
 				return nil, nil, r.divergenceErr
 			}
+			if timer == nil && r.timeout > 0 {
+				timer = time.NewTimer(r.timeout)
+				defer timer.Stop()
+				timerCh = timer.C
+			}
 
 			wakeCh := r.wakeCh
-			timeout := r.timeout
 			r.mu.Unlock()
 
-			if timeout > 0 {
-				elapsed := time.Since(start)
-				remaining := timeout - elapsed
-				if remaining <= 0 {
-					r.mu.Lock()
+			select {
+			case <-wakeCh:
+				r.mu.Lock()
+			case <-timerCh:
+				r.mu.Lock()
+				if r.closed {
+					return nil, nil, errors.New("replayer is closed")
+				}
+				if r.divergenceErr != nil {
+					return nil, nil, r.divergenceErr
+				}
+				if r.globalPos < len(r.schedule) && r.schedule[r.globalPos] != norm {
 					err := &DivergenceError{
 						Class:   ClassEffectMismatch,
 						Message: fmt.Sprintf("timed out waiting for actor %q turn in interleaving schedule (turn %d is %q)", actor, r.globalPos, r.schedule[r.globalPos]),
@@ -433,26 +447,6 @@ func (r *Replayer) ReplayChunksWithActor(actor, op, key string) ([]byte, []int, 
 					r.broadcast()
 					return nil, nil, err
 				}
-
-				select {
-				case <-wakeCh:
-					r.mu.Lock()
-				case <-time.After(remaining):
-					r.mu.Lock()
-					if r.globalPos < len(r.schedule) && r.schedule[r.globalPos] != norm {
-						err := &DivergenceError{
-							Class:   ClassEffectMismatch,
-							Message: fmt.Sprintf("timed out waiting for actor %q turn in interleaving schedule (turn %d is %q)", actor, r.globalPos, r.schedule[r.globalPos]),
-							Step:    r.step,
-						}
-						r.divergenceErr = err
-						r.broadcast()
-						return nil, nil, err
-					}
-				}
-			} else {
-				<-wakeCh
-				r.mu.Lock()
 			}
 		}
 
@@ -528,6 +522,13 @@ func (r *Replayer) Len() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.entries)
+}
+
+// Consumed returns the total number of recorded effects replayed so far.
+func (r *Replayer) Consumed() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.globalPos
 }
 
 // Schedule returns the recorded interleaving sequence of actors.

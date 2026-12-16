@@ -78,9 +78,16 @@ func runRecord(app *cliApp, opts recordOptions) int {
 		return 3
 	}
 
-	srv := harness.NewServer(stdoutPipe, stdinPipe, harness.NewRecordHandler(r))
+	recHandler := harness.NewRecordHandler(r)
+	recHandler.SetMaterialiseRoot(opts.dir)
+	srv := harness.NewServer(stdoutPipe, stdinPipe, recHandler)
+	srv.SetRequireHandshake(true)
 
 	srvErr := srv.Serve()
+	_ = stdinPipe.Close()
+	if srvErr != nil {
+		cancel()
+	}
 
 	cmdErr := cmd.Wait()
 
@@ -88,7 +95,7 @@ func runRecord(app *cliApp, opts recordOptions) int {
 	if srvErr != nil {
 		app.errorf("Harness protocol error (or agent stopped): %v\n", srvErr)
 		exitCode = 3
-	} else if cmdErr != nil && cmdErr.Error() != "signal: killed" {
+	} else if cmdErr != nil {
 		app.errorf("Agent exited with error: %v\n", cmdErr)
 		exitCode = 3
 	}
@@ -142,7 +149,11 @@ func runRecord(app *cliApp, opts recordOptions) int {
 		return 3
 	}
 
-	app.printf("Successfully recorded run to %s\n", opts.out)
+	if exitCode == 0 {
+		app.printf("Successfully recorded run to %s\n", opts.out)
+	} else {
+		app.errorf("Saved partial recording to %s (exit code %d)\n", opts.out, exitCode)
+	}
 	return exitCode
 }
 

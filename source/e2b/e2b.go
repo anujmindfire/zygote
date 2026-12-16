@@ -26,6 +26,7 @@ const (
 	envdPort           = "49983"
 	defaultHTTPTimeout = 5 * time.Minute
 	errBodyLimit       = 4096
+	maxMetaBodySize    = 16 * 1024 * 1024
 	defaultFileMode    = 0o644
 )
 
@@ -52,6 +53,7 @@ type Adapter struct {
 	Client        *http.Client
 
 	sandboxID   string
+	apiKey      string
 	accessToken string
 }
 
@@ -110,6 +112,7 @@ func New(ctx context.Context, sandboxID, root string, opts ...Option) (*Adapter,
 		SandboxURL:   defaultSandboxURL,
 		Client:       &http.Client{Timeout: defaultHTTPTimeout},
 		sandboxID:    sandboxID,
+		apiKey:       apiKey,
 	}
 	for _, opt := range opts {
 		opt(a)
@@ -118,11 +121,11 @@ func New(ctx context.Context, sandboxID, root string, opts ...Option) (*Adapter,
 	endpoint := strings.TrimRight(a.APIURL, "/") + "/sandboxes/" + url.PathEscape(sandboxID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, err
+		return nil, a.redactErr(err)
 	}
 	req.Header.Set("X-API-Key", apiKey)
 
-	data, err := a.do(req, -1)
+	data, err := a.do(req, maxMetaBodySize)
 	if err != nil {
 		return nil, fmt.Errorf("e2b: get sandbox: %w", err)
 	}
@@ -161,32 +164,62 @@ func (a *Adapter) Fidelity() source.Fidelity {
 	return source.Fidelity{Tier: source.TierB, Limitations: limitations}
 }
 
+func (a *Adapter) redact(s string) string {
+	for _, secret := range []string{a.apiKey, a.accessToken, os.Getenv("E2B_API_KEY")} {
+		if secret != "" {
+			s = strings.ReplaceAll(s, secret, "[REDACTED]")
+		}
+	}
+	return s
+}
+
+func (a *Adapter) redactErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, errTooLarge) || errors.Is(err, ErrPathEscape) {
+		return err
+	}
+	msg := a.redact(err.Error())
+	if msg == err.Error() {
+		return err
+	}
+	return errors.New(msg)
+}
+
+func validateEntryName(name string) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
+		return ErrPathEscape
+	}
+	return nil
+}
+
 func (a *Adapter) do(req *http.Request, limit int64) (data []byte, err error) {
 	resp, err := a.Client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, a.redactErr(err)
 	}
 	defer func() {
 		if cerr := resp.Body.Close(); cerr != nil && err == nil {
-			err = cerr
+			err = a.redactErr(cerr)
 		}
 	}()
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		body, rerr := io.ReadAll(io.LimitReader(resp.Body, errBodyLimit))
 		if rerr != nil {
-			return nil, fmt.Errorf("status %d: reading body: %w", resp.StatusCode, rerr)
+			return nil, fmt.Errorf("status %d: reading body: %w", resp.StatusCode, a.redactErr(rerr))
 		}
-		return nil, fmt.Errorf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf("status %d: %s", resp.StatusCode, a.redact(strings.TrimSpace(string(body))))
 	}
 
 	if limit < 0 {
-		return io.ReadAll(resp.Body)
+		limit = maxMetaBodySize
 	}
 
 	data, err = io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, err
+		return nil, a.redactErr(err)
 	}
 	if int64(len(data)) > limit {
 		return nil, errTooLarge
@@ -197,7 +230,7 @@ func (a *Adapter) do(req *http.Request, limit int64) (data []byte, err error) {
 func (a *Adapter) envdRequest(ctx context.Context, method, endpoint string, body io.Reader) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(a.SandboxURL, "/")+endpoint, body)
 	if err != nil {
-		return nil, err
+		return nil, a.redactErr(err)
 	}
 	req.Header.Set("E2b-Sandbox-Id", a.sandboxID)
 	req.Header.Set("E2b-Sandbox-Port", envdPort)
@@ -220,7 +253,7 @@ func (a *Adapter) listDir(ctx context.Context, dir string) ([]dirEntry, error) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Connect-Protocol-Version", "1")
 
-	data, err := a.do(req, -1)
+	data, err := a.do(req, maxMetaBodySize)
 	if err != nil {
 		return nil, fmt.Errorf("e2b: list %s: %w", dir, err)
 	}
@@ -255,7 +288,7 @@ func (a *Adapter) upload(ctx context.Context, p string, data []byte) error {
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
 
-	if _, err := a.do(req, -1); err != nil {
+	if _, err := a.do(req, maxMetaBodySize); err != nil {
 		return fmt.Errorf("e2b: upload %s: %w", p, err)
 	}
 	return nil
@@ -290,11 +323,18 @@ func (a *Adapter) walk(ctx context.Context, w *vfs.World, dir, rel string) error
 			return err
 		}
 
-		full := path.Join(dir, e.Name)
-		childRel := path.Join(rel, e.Name)
+		if err := validateEntryName(e.Name); err != nil {
+			return fmt.Errorf("e2b: invalid entry %q: %w", e.Name, err)
+		}
 
 		if a.shouldExclude(e.Name) {
 			continue
+		}
+
+		childRel := path.Join(rel, e.Name)
+		full, err := a.resolve(childRel)
+		if err != nil {
+			return fmt.Errorf("e2b: path %q escapes root: %w", childRel, err)
 		}
 
 		switch e.Type {

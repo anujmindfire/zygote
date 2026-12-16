@@ -136,8 +136,9 @@ func TestPathTraversal(t *testing.T, f AdapterFactory) {
 				t.Fatalf("[%s] Apply MUST reject path traversal %q, but succeeded", f.Name(), escapePath)
 			}
 
-			// Must indicate path traversal / escape
+			// Must indicate path traversal / escape (either rejected by DecodeTree or by adapter Apply)
 			isEscapeErr := errors.Is(err, source.ErrPathEscape) ||
+				errors.Is(err, vfs.ErrInvalidTree) ||
 				strings.Contains(strings.ToLower(err.Error()), "escape") ||
 				strings.Contains(strings.ToLower(err.Error()), "traversal") ||
 				strings.Contains(strings.ToLower(err.Error()), "security")

@@ -13,6 +13,7 @@ coverage.*
 # TypeScript client
 clients/typescript/node_modules/
 clients/typescript/dist/
+clients/typescript/dist-test/
 
 # Python client
 clients/python/**/__pycache__/

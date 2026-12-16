@@ -35,11 +35,12 @@ constant by replaying its recorded answers, so the only thing that could have
 moved the world hash was the agent's own logic — and you get the step and the
 file.
 
-> **Status: v0.x.** The core library (`vfs`, `journal`, `trace`), the `zyg` CLI,
+> **Status: v0.x (pre-1.0).** The core library (`vfs`, `journal`, `trace`), the `zyg` CLI,
 > the stdio JSON-RPC harness (with Python and TypeScript clients), redaction,
 > bundle signing/encryption, MCP server, source adapters, and the `spec/v1`
 > conformance suite are implemented and tested under `-race` — see
-> [Project status](#project-status).
+> [Project status](#project-status). **Note (SRS §9):** Prior to `v1.0.0`, the
+> bundle and recording format may introduce breaking changes.
 
 ---
 
@@ -85,8 +86,9 @@ trace.ExportFile("run.zip", store, r.Recording())
 Later, on any machine:
 
 ```go
-rec, _, _ := trace.ImportFile("run.zip", vfs.NewMemStore())
-replay := trace.Replaying(store, rec)
+replayStore := vfs.NewMemStore()
+bundle, _ := trace.ImportFile("run.zip", replayStore)
+replay, _ := trace.Replay(replayStore, &bundle)
 
 err := myAgent(replay)   // same code, zero model calls, no network
 // err names the first step whose world differs, if any

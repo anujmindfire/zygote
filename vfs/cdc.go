@@ -158,19 +158,24 @@ func EncodeChunkManifest(hashes []Hash) []byte {
 	return buf
 }
 
+// MaxChunkedFileSize bounds the maximum reassembled size returned by ReadChunked
+// to prevent OOM amplification from hostile manifests repeating chunk hashes.
+const MaxChunkedFileSize = 256 << 20 // 256 MiB
+
 // DecodeChunkManifest checks if b is a valid CDC chunk manifest and returns its chunk hashes.
 func DecodeChunkManifest(b []byte) ([]Hash, bool) {
 	headerLen := len(cdcMagic) + 4
 	if len(b) < headerLen || !bytes.Equal(b[:len(cdcMagic)], cdcMagic) {
 		return nil, false
 	}
-	count := int(binary.BigEndian.Uint32(b[len(cdcMagic):headerLen]))
-	if len(b) != headerLen+count*32 {
+	count := binary.BigEndian.Uint32(b[len(cdcMagic):headerLen])
+	bodyLen := len(b) - headerLen
+	if bodyLen < 0 || bodyLen%32 != 0 || bodyLen/32 != int(count) {
 		return nil, false
 	}
-	hashes := make([]Hash, count)
+	hashes := make([]Hash, int(count))
 	pos := headerLen
-	for i := 0; i < count; i++ {
+	for i := 0; i < int(count); i++ {
 		copy(hashes[i][:], b[pos:pos+32])
 		pos += 32
 	}
@@ -212,6 +217,9 @@ func ReadChunked(store Store, h Hash) ([]byte, error) {
 		chunk, ok := store.Get(ch)
 		if !ok {
 			return nil, ErrMissingBlock
+		}
+		if out.Len()+len(chunk) > MaxChunkedFileSize {
+			return nil, ErrInvalidChunkManifest
 		}
 		out.Write(chunk)
 	}

@@ -37,7 +37,12 @@ func TestMain(m *testing.M) {
 	if runtime.GOOS == "windows" {
 		zygBinary += ".exe"
 	}
-	if out, err := exec.CommandContext(context.Background(), "go", "build", "-o", zygBinary, "github.com/mindfire-test/zygote/cmd/zyg").CombinedOutput(); err != nil { //nolint:gosec // test builds the local CLI binary into a temp dir
+	buildArgs := []string{"build"}
+	if os.Getenv("GOCOVERDIR") != "" {
+		buildArgs = append(buildArgs, "-cover", "-coverpkg=github.com/mindfire-test/zygote/cmd/zyg")
+	}
+	buildArgs = append(buildArgs, "-o", zygBinary, "github.com/mindfire-test/zygote/cmd/zyg")
+	if out, err := exec.CommandContext(context.Background(), "go", buildArgs...).CombinedOutput(); err != nil { //nolint:gosec // test builds the local CLI binary into a temp dir
 		panic("building zyg: " + err.Error() + "\n" + string(out))
 	}
 	code = m.Run()
@@ -141,7 +146,7 @@ func TestRecordEncryptThenRead(t *testing.T) {
 	if !strings.HasPrefix(string(raw), ageHeader) {
 		t.Fatal("bundle is not age-encrypted")
 	}
-	for _, needle := range []string{"PK", "trace.json", cliPrompt} {
+	for _, needle := range []string{"PK\x03\x04", "trace.json", cliPrompt} {
 		if bytes.Contains(raw, []byte(needle)) {
 			t.Fatalf("encrypted bundle contains %q", needle)
 		}

@@ -33,9 +33,10 @@ var (
 type ImportOption func(*importConfig)
 
 type importConfig struct {
-	identityFile string
-	passphrase   string
-	pubKey       []byte
+	identityFile    string
+	passphrase      string
+	pubKey          []byte
+	maxArchiveBytes int64
 }
 
 // WithIdentityFile decrypts an encrypted bundle with the age identities in the named file.
@@ -56,6 +57,14 @@ func WithPassphrase(passphrase string) ImportOption {
 func WithVerifyKey(pubKey []byte) ImportOption {
 	return func(c *importConfig) {
 		c.pubKey = pubKey
+	}
+}
+
+// WithMaxArchiveBytes tightens the maximum archive byte limit enforced during reads (NFR-4.3).
+// Values <= 0 or above the built-in maximum use the built-in safety limit.
+func WithMaxArchiveBytes(limit int64) ImportOption {
+	return func(c *importConfig) {
+		c.maxArchiveBytes = limit
 	}
 }
 

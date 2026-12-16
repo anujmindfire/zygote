@@ -34,7 +34,9 @@ func TestExtendedHarnessMethodsRecordAndReplay(t *testing.T) {
 	}, "\n") + "\n"
 
 	var recOut bytes.Buffer
-	srv := harness.NewServer(strings.NewReader(recordFrames), &recOut, harness.NewRecordHandler(rec))
+	recHandler := harness.NewRecordHandler(rec)
+	recHandler.SetMaterialiseRoot(matDir)
+	srv := harness.NewServer(strings.NewReader(recordFrames), &recOut, recHandler)
 	if err := srv.Serve(); err != nil {
 		t.Fatalf("record Serve: %v", err)
 	}
@@ -78,7 +80,9 @@ func TestExtendedHarnessMethodsRecordAndReplay(t *testing.T) {
 	}, "\n") + "\n"
 
 	var repOut bytes.Buffer
-	repSrv := harness.NewServer(strings.NewReader(replayFrames), &repOut, harness.NewReplayHandler(rr))
+	repHandler := harness.NewReplayHandler(rr)
+	repHandler.SetMaterialiseRoot(replayMatDir)
+	repSrv := harness.NewServer(strings.NewReader(replayFrames), &repOut, repHandler)
 	if err := repSrv.Serve(); err != nil {
 		t.Fatalf("replay Serve: %v", err)
 	}
@@ -103,4 +107,104 @@ func mustJSONString(t *testing.T, s string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestMaterialiseConfinement(t *testing.T) {
+	newRecHandler := func(root string) (*harness.RecordHandler, *trace.RunRecorder) {
+		store := vfs.NewMemStore()
+		rec := trace.Record(store)
+		if err := rec.World().WriteFile("hello.txt", []byte("world"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		h := harness.NewRecordHandler(rec)
+		if root != "" {
+			h.SetMaterialiseRoot(root)
+		}
+		return h, rec
+	}
+
+	t.Run("missing_root_fails_closed", func(t *testing.T) {
+		h, _ := newRecHandler("")
+		target := t.TempDir()
+		frames := strings.Join([]string{
+			`{"jsonrpc":"2.0","id":1,"method":"handshake","params":{"version":1}}`,
+			`{"jsonrpc":"2.0","id":2,"method":"materialise","params":{"dir":` + mustJSONString(t, target) + `}}`,
+		}, "\n") + "\n"
+		var out bytes.Buffer
+		if err := harness.NewServer(strings.NewReader(frames), &out, h).Serve(); err == nil {
+			t.Fatalf("expected materialise without SetMaterialiseRoot to fail closed, output=%s", out.String())
+		}
+	})
+
+	t.Run("in_root_relative_and_absolute_succeed", func(t *testing.T) {
+		root := t.TempDir()
+		h, _ := newRecHandler(root)
+		absSub := filepath.Join(root, "abs-out")
+		frames := strings.Join([]string{
+			`{"jsonrpc":"2.0","id":1,"method":"handshake","params":{"version":1}}`,
+			`{"jsonrpc":"2.0","id":2,"method":"materialise","params":{"dir":"rel-out"}}`,
+			`{"jsonrpc":"2.0","id":3,"method":"materialise","params":{"dir":` + mustJSONString(t, absSub) + `}}`,
+			`{"jsonrpc":"2.0","id":4,"method":"done","params":{}}`,
+		}, "\n") + "\n"
+		var out bytes.Buffer
+		if err := harness.NewServer(strings.NewReader(frames), &out, h).Serve(); err != nil {
+			t.Fatalf("in-root materialise failed: %v", err)
+		}
+		for _, p := range []string{filepath.Join(root, "rel-out", "hello.txt"), filepath.Join(absSub, "hello.txt")} {
+			b, err := os.ReadFile(p) //nolint:gosec // test verifies in-root materialized file
+			if err != nil || string(b) != "world" {
+				t.Fatalf("read %s = (%q, %v), want (world, nil)", p, b, err)
+			}
+		}
+	})
+
+	t.Run("out_of_root_and_traversal_rejected", func(t *testing.T) {
+		root := t.TempDir()
+		outside := t.TempDir()
+		for name, dir := range map[string]string{
+			"absolute_outside": outside,
+			"relative_parent":  "../escape",
+			"nested_traversal": "sub/../../escape",
+		} {
+			t.Run(name, func(t *testing.T) {
+				h, _ := newRecHandler(root)
+				frames := strings.Join([]string{
+					`{"jsonrpc":"2.0","id":1,"method":"handshake","params":{"version":1}}`,
+					`{"jsonrpc":"2.0","id":2,"method":"materialise","params":{"dir":` + mustJSONString(t, dir) + `}}`,
+				}, "\n") + "\n"
+				var out bytes.Buffer
+				if err := harness.NewServer(strings.NewReader(frames), &out, h).Serve(); err == nil {
+					t.Fatalf("expected %s (%q) to fail closed", name, dir)
+				}
+			})
+		}
+	})
+
+	t.Run("symlink_escape_rejected", func(t *testing.T) {
+		root := t.TempDir()
+		outside := t.TempDir()
+		link := filepath.Join(root, "link-out")
+		if err := os.Symlink(outside, link); err != nil {
+			t.Skipf("symlink creation unsupported: %v", err)
+		}
+		for name, dir := range map[string]string{
+			"direct_symlink": link,
+			"child_of_link":  filepath.Join(link, "nested"),
+		} {
+			t.Run(name, func(t *testing.T) {
+				h, _ := newRecHandler(root)
+				frames := strings.Join([]string{
+					`{"jsonrpc":"2.0","id":1,"method":"handshake","params":{"version":1}}`,
+					`{"jsonrpc":"2.0","id":2,"method":"materialise","params":{"dir":` + mustJSONString(t, dir) + `}}`,
+				}, "\n") + "\n"
+				var out bytes.Buffer
+				if err := harness.NewServer(strings.NewReader(frames), &out, h).Serve(); err == nil {
+					t.Fatalf("expected symlink escape %s to fail closed", name)
+				}
+				if _, err := os.Stat(filepath.Join(outside, "hello.txt")); err == nil {
+					t.Fatalf("file was written outside root via symlink!")
+				}
+			})
+		}
+	})
 }

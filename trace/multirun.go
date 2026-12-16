@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"slices"
 	"strings"
 
@@ -130,8 +131,8 @@ func decodeRecording(b []byte) (Recording, error) {
 	return rec, nil
 }
 
-func parseRunsIndex(f *zip.File) (runsIndex, error) {
-	b, err := readEntry(f)
+func parseRunsIndex(f *zip.File, remaining *int64) (runsIndex, error) {
+	b, err := readEntryLimited(f, remaining)
 	if err != nil {
 		return runsIndex{}, err
 	}
@@ -169,13 +170,55 @@ func parseRunsIndex(f *zip.File) (runsIndex, error) {
 	return idx, nil
 }
 
-func openZipFile(filename string, cfg importConfig) (*zip.Reader, error) {
-	data, err := os.ReadFile(filename) //nolint:gosec // caller-supplied archive file path
+func readBounded(r io.Reader, limit int64) ([]byte, error) {
+	if limit < 0 {
+		return nil, ErrBundleTooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
 		return nil, err
 	}
+	if int64(len(data)) > limit {
+		return nil, ErrBundleTooLarge
+	}
+	return data, nil
+}
+
+func readArchiveFileLimited(filename string, limit int64) ([]byte, error) {
+	f, err := os.Open(filename) //nolint:gosec // caller-supplied archive file path
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close() //nolint:errcheck // read-only archive file
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("archive %q is not a regular file", filename)
+	}
+	if info.Size() > limit {
+		return nil, ErrBundleTooLarge
+	}
+	return readBounded(f, limit)
+}
+
+func archiveByteLimit(cfg importConfig) int64 {
+	limit := int64(maxZipTotalBytes)
+	if cfg.maxArchiveBytes > 0 && cfg.maxArchiveBytes < limit {
+		limit = cfg.maxArchiveBytes
+	}
+	return limit
+}
+
+func openZipBytes(data []byte, cfg importConfig) (*zip.Reader, error) {
+	if int64(len(data)) > archiveByteLimit(cfg) {
+		return nil, ErrBundleTooLarge
+	}
 	encrypted := bytes.HasPrefix(data, ageMagic)
 	if encrypted {
+		var err error
 		data, err = decryptBundle(data, cfg)
 		if err != nil {
 			return nil, err
@@ -190,6 +233,14 @@ func openZipFile(filename string, cfg importConfig) (*zip.Reader, error) {
 		return nil, err
 	}
 	return zr, nil
+}
+
+func openZipFile(filename string, cfg importConfig) (*zip.Reader, error) {
+	data, err := readArchiveFileLimited(filename, archiveByteLimit(cfg))
+	if err != nil {
+		return nil, err
+	}
+	return openZipBytes(data, cfg)
 }
 
 // OpenArchive reads a single-run bundle or a multi-run archive, decrypting it when needed, and validates every
@@ -208,7 +259,7 @@ func OpenArchive(filename string, opts ...ImportOption) (*Archive, error) {
 
 func loadArchive(zr *zip.Reader, pubKey []byte) (*Archive, error) {
 	if f := findEntry(zr, runsIndexName); f != nil {
-		return loadMulti(zr, f)
+		return loadMulti(zr, f, pubKey)
 	}
 	return loadSingle(zr, pubKey)
 }
@@ -245,20 +296,23 @@ func isObjectName(hexName string) (vfs.Hash, bool) {
 	return h, true
 }
 
-func loadMulti(zr *zip.Reader, indexFile *zip.File) (*Archive, error) {
+func loadMulti(zr *zip.Reader, indexFile *zip.File, pubKey []byte) (*Archive, error) {
 	if len(zr.File) > maxZipEntries {
 		return nil, ErrBundleTooLarge
 	}
-	idx, err := parseRunsIndex(indexFile)
+	remaining := int64(maxZipTotalBytes)
+	idx, err := parseRunsIndex(indexFile, &remaining)
 	if err != nil {
 		return nil, err
 	}
+
 	manifests := make(map[string]string, len(idx.Runs))
+	sigPaths := make(map[string]string, len(idx.Runs))
 	for _, r := range idx.Runs {
 		manifests[r.Manifest] = r.Name
+		sigPaths[path.Join(path.Dir(r.Manifest), "signature")] = r.Name
 	}
 
-	remaining := int64(maxZipTotalBytes)
 	store := vfs.NewMemStore()
 	files := make(map[string]*zip.File, len(zr.File))
 	for _, f := range zr.File {
@@ -275,23 +329,21 @@ func loadMulti(zr *zip.Reader, indexFile *zip.File) (*Archive, error) {
 		case f.Name == manifestName:
 			return nil, invalidArchive("unexpected top-level %s in a multi-run archive", manifestName)
 		case strings.HasPrefix(f.Name, objectsPrefix):
+			if f.Name == objectsPrefix && f.FileInfo().IsDir() {
+				continue
+			}
 			want, ok := isObjectName(strings.TrimPrefix(f.Name, objectsPrefix))
 			if !ok {
 				return nil, invalidArchive("object %q is not named by a 64-character lowercase hex hash", f.Name)
 			}
-			data, err := readEntryLimited(f, &remaining)
-			if err != nil {
-				return nil, err
-			}
-			if hashBytes(data) != want {
-				return nil, ErrHashMismatch
-			}
-			if _, err := store.Put(data); err != nil {
+			if err := readAndStoreObject(f, want, &remaining, store); err != nil {
 				return nil, err
 			}
 		default:
 			if _, ok := manifests[f.Name]; !ok {
-				return nil, invalidArchive("unexpected entry %q", f.Name)
+				if _, isSig := sigPaths[f.Name]; !isSig {
+					return nil, invalidArchive("unexpected entry %q", f.Name)
+				}
 			}
 		}
 	}
@@ -305,6 +357,19 @@ func loadMulti(zr *zip.Reader, indexFile *zip.File) (*Archive, error) {
 		manifest, err := readEntryLimited(f, &remaining)
 		if err != nil {
 			return nil, err
+		}
+		if len(pubKey) > 0 {
+			sigFile, ok := files[path.Join(path.Dir(r.Manifest), "signature")]
+			if !ok {
+				return nil, fmt.Errorf("run %q: %w", r.Name, ErrNoSignature)
+			}
+			sigBytes, err := readEntryLimited(sigFile, &remaining)
+			if err != nil {
+				return nil, fmt.Errorf("run %q: %w", r.Name, err)
+			}
+			if !VerifyManifestBytes(manifest, sigBytes, pubKey) {
+				return nil, fmt.Errorf("run %q: %w", r.Name, ErrInvalidSignature)
+			}
 		}
 		rec, err := decodeRecording(manifest)
 		if err != nil {
@@ -321,17 +386,27 @@ func loadMulti(zr *zip.Reader, indexFile *zip.File) (*Archive, error) {
 
 // checkRun applies the same validation as importZip to a run whose objects live in store.
 func checkRun(store vfs.Store, rec Recording) error {
+	if err := validateHashAlgorithm(rec.HashAlgorithm); err != nil {
+		return err
+	}
 	if err := validateEffects(store, rec.Effects); err != nil {
 		return err
 	}
-	for _, step := range rec.AllSteps() {
+	steps := rec.AllSteps()
+	snaps := make([]vfs.Snapshot, len(steps))
+	for i, step := range steps {
 		h, err := decodeStepRoot(step.Root)
 		if err != nil {
 			return fmt.Errorf("%w: step %d (%s)", err, step.N, step.Name)
 		}
-		if err := vfs.Verify(context.Background(), store, vfs.Snapshot{Root: h}); err != nil {
-			return ErrMissingObject
+		snaps[i] = vfs.Snapshot{Root: h}
+	}
+	if idx, err := vfs.VerifySnapshots(context.Background(), store, snaps); err != nil {
+		step := steps[idx]
+		if errors.Is(err, vfs.ErrMissingBlock) {
+			return fmt.Errorf("%w: step %d (%s)", ErrMissingObject, step.N, step.Name)
 		}
+		return fmt.Errorf("step %d (%s): %w", step.N, step.Name, err)
 	}
 	return nil
 }
@@ -442,7 +517,8 @@ func ImportRun(filename, name string, store vfs.Store, opts ...ImportOption) (Bu
 
 // multiRunError builds the ErrMultiRunArchive error ImportFile returns for a multi-run archive.
 func multiRunError(f *zip.File) error {
-	idx, err := parseRunsIndex(f)
+	budget := int64(maxZipEntryBytes)
+	idx, err := parseRunsIndex(f, &budget)
 	if err != nil {
 		return err
 	}

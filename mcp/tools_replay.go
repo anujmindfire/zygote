@@ -117,6 +117,10 @@ func (s *session) replayVerify(_ context.Context, _ *mcpsdk.CallToolRequest, in 
 			break
 		}
 	}
+	if out.Status == statusMatch && !out.Complete {
+		out.Valid = false
+		out.Status = "incomplete"
+	}
 	return nil, out, nil
 }
 
