@@ -39,16 +39,7 @@ EOF
 fi
 
 # 2. Enforce DCO Signed-off-by trailer (matches .github/workflows/dco.yml).
-if [[ "$allow_legacy_dco" != true ]] && ! printf '%s\n' "$msg" | grep -qiE '^Signed-off-by: .+ <.+@.+>
-  cat >&2 <<EOF
-ERROR: Commit message is missing a DCO Signed-off-by trailer.
-
-Re-run with the -s flag:
-  git commit -s -m "$subject"
-EOF
-  exit 1
-fi
-; then
+if [[ "$allow_legacy_dco" != true ]] && ! printf '%s\n' "$msg" | grep -qiE '^Signed-off-by: .+ <.+@.+>$'; then
   cat >&2 <<EOF
 ERROR: Commit message is missing a DCO Signed-off-by trailer.
 
