@@ -22,7 +22,7 @@ func TestCheckBenchScriptEnforcesSRSP99Thresholds(t *testing.T) {
 	script := filepath.Join("..", "..", "scripts", "check_bench.sh")
 
 	runGate := func(input string) (string, error) {
-		cmd := exec.Command("bash", script) //nolint:gosec // invokes checked-in benchmark gate script
+		cmd := exec.CommandContext(t.Context(), "bash", script) //nolint:gosec // invokes checked-in benchmark gate script
 		cmd.Stdin = strings.NewReader(input)
 		out, err := cmd.CombinedOutput()
 		return string(out), err

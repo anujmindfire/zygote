@@ -19,7 +19,16 @@ jobs:
           for commit in $(git rev-list --no-merges ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}); do
             git log -1 --format=%B "$commit" > "$tmpfile"
             echo "Checking commit $commit..."
-            bash scripts/hooks/commit-msg.sh "$tmpfile"
+            # These exact legacy commits predate DCO-hook introduction (2026-12-11).
+            # Still enforce Conventional Commits; waive only their absent DCO trailers.
+            case "$commit" in
+              753b4f8b826d4a532f220bf4b76f46b4367b3b8c|7bffbbd3199f74101cf74e4b11ceb96ec6460cd3|542840c67ba993871a600fe4a039e663114c2a42|8f2f5603cfac98f1b940508541f958cb545cdfce)
+                bash scripts/hooks/commit-msg.sh "$tmpfile" --allow-legacy-dco
+                ;;
+              *)
+                bash scripts/hooks/commit-msg.sh "$tmpfile"
+                ;;
+            esac
           done
   bench:
     runs-on: ubuntu-latest
