@@ -208,3 +208,94 @@ func TestMaterialiseConfinement(t *testing.T) {
 		}
 	})
 }
+
+func TestContinueHandlerExtendedAndConfinement(t *testing.T) {
+	store := vfs.NewMemStore()
+	rec := trace.Record(store)
+	rec.Step("init")
+	if err := rec.World().WriteFile("seed.txt", []byte("seeded"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec.Step("plan")
+	if err := rec.World().WriteFile("out.txt", []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec.Step("act")
+	origBundle := &trace.Bundle{Recording: rec.Recording(), Store: store}
+
+	t.Run("fs_input_and_in_root_materialise", func(t *testing.T) {
+		cont, err := trace.ContinueFromStep(store, origBundle, 1, "orig.zip")
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := t.TempDir()
+		matDir := filepath.Join(root, "out")
+		h := harness.NewContinueHandler(cont)
+		h.SetMaterialiseRoot(root)
+
+		frames := strings.Join([]string{
+			`{"jsonrpc":"2.0","id":1,"method":"handshake","params":{"version":1}}`,
+			`{"jsonrpc":"2.0","id":2,"method":"fs.write","params":{"path":"seed.txt","data":"c2VlZGVk","mode":420}}`,
+			`{"jsonrpc":"2.0","id":3,"method":"step","params":{"name":"plan"}}`,
+			`{"jsonrpc":"2.0","id":4,"method":"fs.read","params":{"path":"seed.txt"}}`,
+			`{"jsonrpc":"2.0","id":5,"method":"fs.list","params":{"path":"."}}`,
+			`{"jsonrpc":"2.0","id":6,"method":"input","params":{"name":"live_input","files":{"in.txt":"aW4="}}}`,
+			`{"jsonrpc":"2.0","id":7,"method":"fs.write","params":{"path":"out.txt","data":"bmV3","mode":420}}`,
+			`{"jsonrpc":"2.0","id":8,"method":"materialise","params":{"dir":` + mustJSONString(t, matDir) + `}}`,
+			`{"jsonrpc":"2.0","id":9,"method":"step","params":{"name":"act_live"}}`,
+			`{"jsonrpc":"2.0","id":10,"method":"done","params":{}}`,
+		}, "\n") + "\n"
+
+		var out bytes.Buffer
+		srv := harness.NewServer(strings.NewReader(frames), &out, h)
+		srv.SetRequireHandshake(true)
+		if err := srv.Serve(); err != nil {
+			t.Fatalf("Serve failed: %v\nout=%s", err, out.String())
+		}
+		if !strings.Contains(out.String(), `"data":"c2VlZGVk"`) {
+			t.Fatalf("expected fs.read to return seeded data, got: %s", out.String())
+		}
+		if !strings.Contains(out.String(), `"name":"seed.txt"`) {
+			t.Fatalf("expected fs.list to include seed.txt, got: %s", out.String())
+		}
+		got, err := os.ReadFile(filepath.Join(matDir, "out.txt")) //nolint:gosec
+		if err != nil || string(got) != "new" {
+			t.Fatalf("materialised out.txt = (%q, %v), want %q", string(got), err, "new")
+		}
+		gotIn, err := os.ReadFile(filepath.Join(matDir, "in.txt")) //nolint:gosec
+		if err != nil || string(gotIn) != "in" {
+			t.Fatalf("materialised in.txt = (%q, %v), want %q", string(gotIn), err, "in")
+		}
+	})
+
+	t.Run("materialise_unset_root_and_escape_fail_closed", func(t *testing.T) {
+		for name, configure := range map[string]func(*harness.ContinueHandler) string{
+			"unset_root": func(_ *harness.ContinueHandler) string {
+				return t.TempDir()
+			},
+			"traversal": func(h *harness.ContinueHandler) string {
+				h.SetMaterialiseRoot(t.TempDir())
+				return "../escape"
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				cont, err := trace.ContinueFromStep(store, origBundle, 1, "orig.zip")
+				if err != nil {
+					t.Fatal(err)
+				}
+				h := harness.NewContinueHandler(cont)
+				dir := configure(h)
+				frames := strings.Join([]string{
+					`{"jsonrpc":"2.0","id":1,"method":"handshake","params":{"version":1}}`,
+					`{"jsonrpc":"2.0","id":2,"method":"materialise","params":{"dir":` + mustJSONString(t, dir) + `}}`,
+				}, "\n") + "\n"
+				var out bytes.Buffer
+				srv := harness.NewServer(strings.NewReader(frames), &out, h)
+				srv.SetRequireHandshake(true)
+				if err := srv.Serve(); err == nil {
+					t.Fatalf("expected %s to fail closed", name)
+				}
+			})
+		}
+	})
+}

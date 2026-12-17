@@ -295,18 +295,22 @@ Global flags available on all commands: `--identity-file <path>` (or `ZYG_IDENTI
 
 ### Record & replay
 
+> **Working directory note:** `zyg record` executes `--agent` with its working directory set to `--dir`.
+> If your agent script or binary lives outside `--dir`, pass an absolute path (for example, `python3 "$(pwd)/agents/agent.py"`).
+> `zyg replay` executes `--agent` in your current working directory.
+
 ```bash
-# Record an agent run (optional zstd compression, Ed25519 signing, age encryption)
-zyg record --dir ./repo --agent ./my-agent -o run.zip \
+# Record an agent located outside --dir (use an absolute path for the agent)
+zyg record --dir ./repo --agent "python3 $(pwd)/agents/agent.py" -o run.zip \
   [--auto-step] [--compress] [--sign --key signing.key] \
   [--encrypt --recipient <age-pubkey> | --recipients-file <file> | --passphrase]
 
 # Replay a bundle offline (exact match, JSON output, signature verification, what-if substitution)
-zyg replay run.zip --agent ./my-agent \
+zyg replay run.zip --agent "python3 $(pwd)/agents/agent.py" \
   [--json] [--verify-key signing.pub] [--substitute <seq>=<file>]
 
 # Replay up to step K, then switch to live recording into a new bundle
-zyg replay run.zip --agent ./my-agent --until 2 --continue-live -o continued.zip \
+zyg replay run.zip --agent "python3 $(pwd)/agents/agent.py" --until 2 --continue-live -o continued.zip \
   [--policy .zygote/redact.yaml]
 ```
 
@@ -321,6 +325,8 @@ zyg verify --corpus ./recordings --agent ./my-agent \
   [--verify-key signing.pub] [--approvals <file>] [--approve <rec> --reason "<text>"] \
   [--json] [--markdown report.md] [--timeout 5m] [-j 8]
 ```
+
+> **Approvals matching scope (FR-5.9):** `version: 1` approvals in `.zygote/approvals.yaml` match on `(recording, step, class)`. They do not pin a specific expected/actual world hash, so a subsequent different world-hash divergence at the same `(recording, step, class)` will also be marked approved until the recording is re-baselined or the approval entry is removed.
 
 ### Inspect, diff, fork & redact
 

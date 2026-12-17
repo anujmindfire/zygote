@@ -68,6 +68,8 @@ func runReplayContinueLive(app *cliApp, opts replayOptions, bundlePath string, e
 		return fail(3, err.Error())
 	}
 
+	// ContinueHandler intentionally leaves materialiseRoot unset so materialise RPCs
+	// fail closed during CLI live continuation (NFR-4.1).
 	srv := harness.NewServer(stdoutPipe, stdinPipe, harness.NewContinueHandler(cont))
 	srv.SetRequireHandshake(true)
 	srvErr := srv.Serve()

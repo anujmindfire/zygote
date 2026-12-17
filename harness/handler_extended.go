@@ -165,20 +165,24 @@ func worldMaterialise(w *vfs.World, dir, root string) error {
 	return localdir.New(target).Apply(context.Background(), w)
 }
 
+func writeInputFiles(w *vfs.World, files map[string][]byte) error {
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		if err := w.WriteFile(p, files[p], 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Input loads files into the recorded world and closes a named input step.
 func (h *RecordHandler) Input(name string, files map[string][]byte) (*StepResult, error) {
 	err := h.r.Input(name, func(w *vfs.World) error {
-		paths := make([]string, 0, len(files))
-		for p := range files {
-			paths = append(paths, p)
-		}
-		sort.Strings(paths)
-		for _, p := range paths {
-			if err := w.WriteFile(p, files[p], 0o644); err != nil {
-				return err
-			}
-		}
-		return nil
+		return writeInputFiles(w, files)
 	})
 	if err != nil {
 		return nil, err
@@ -248,5 +252,63 @@ func (h *ReplayHandler) Materialise(dir string) error {
 
 // Done cleanly ends the replay session.
 func (h *ReplayHandler) Done() error {
+	return nil
+}
+
+// Input restores a recorded input step before step K (ignoring caller files, FR-3.3),
+// or records a live input step with files after step K (FR-3.2).
+func (h *ContinueHandler) Input(name string, files map[string][]byte) (*StepResult, error) {
+	chk, err := h.c.Input(name, func(w *vfs.World) error {
+		return writeInputFiles(w, files)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &StepResult{
+		Match:    chk.Match,
+		Expected: hex.EncodeToString(chk.Expected.Root[:]),
+		Actual:   hex.EncodeToString(chk.Actual.Root[:]),
+		Mode:     h.Mode(),
+	}, nil
+}
+
+// FSRead reads a file from the active continuation world (replayed before K, live after K).
+func (h *ContinueHandler) FSRead(path string) ([]byte, error) {
+	var data []byte
+	err := h.c.WithWorld(func(w *vfs.World) error {
+		var rerr error
+		data, rerr = w.ReadFile(path)
+		return rerr
+	})
+	return data, err
+}
+
+// FSWrite writes a file into the active continuation world (replayed before K, live after K).
+func (h *ContinueHandler) FSWrite(path string, data []byte, mode uint32) error {
+	return h.c.WithWorld(func(w *vfs.World) error {
+		return worldFSWrite(w, path, data, mode)
+	})
+}
+
+// FSList lists a directory in the active continuation world (replayed before K, live after K).
+func (h *ContinueHandler) FSList(path string) ([]FSEntry, error) {
+	var entries []FSEntry
+	err := h.c.WithWorld(func(w *vfs.World) error {
+		var lerr error
+		entries, lerr = worldFSList(w, path)
+		return lerr
+	})
+	return entries, err
+}
+
+// Materialise exports the active continuation world to a confined local directory (NFR-4.1).
+func (h *ContinueHandler) Materialise(dir string) error {
+	return h.c.WithWorld(func(w *vfs.World) error {
+		return worldMaterialise(w, dir, h.materialiseRoot)
+	})
+}
+
+// Done cleanly ends the continuation session.
+func (h *ContinueHandler) Done() error {
 	return nil
 }

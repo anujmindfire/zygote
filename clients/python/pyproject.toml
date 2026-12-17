@@ -1,17 +1,35 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "zygote-harness"
 version = "0.1.0"
 description = "Python client for the Zygote JSON-RPC 2.0 Harness"
+readme = "README.md"
 authors = [
     {name = "Mindfire", email = "oss@mindfire.com"}
 ]
-license = {text = "Apache-2.0"}
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.7"
 dependencies = []
+keywords = ["zygote", "ai-agents", "replay", "determinism", "json-rpc", "harness"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.7",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Testing",
+]
 
 [project.urls]
 Homepage = "https://github.com/mindfire-test/zygote"
+Repository = "https://github.com/mindfire-test/zygote"
+Issues = "https://github.com/mindfire-test/zygote/issues"
+Documentation = "https://github.com/mindfire-test/zygote/blob/main/spec/v1/SPEC.md"

@@ -443,6 +443,8 @@ Approvals that no longer apply (recording missing from the corpus, now matching,
 
 To approve current divergences, run verify with --approve <recording> (repeatable) and --reason "<text>". Each named recording must be
 diverged; otherwise nothing is written and verify exits 3. The approvals file is rewritten atomically, sorted, keeping other entries.
+Note: version 1 approvals match on (recording, step, class) and do not pin a specific expected/actual world hash; a subsequent
+different world-hash divergence at the same (recording, step, class) will also match until the recording is re-baselined or the approval is removed.
 
 --markdown <file> additionally writes a Markdown report to <file> (atomically, with or without --json). It starts with a hidden
 "<!-- zyg-verify corpus=<corpus> -->" marker line, then the overall result, a table of unapproved divergences (recording, step,
