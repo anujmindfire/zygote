@@ -46,8 +46,8 @@ Multi-agent and concurrent tool runs tag effects and steps with an `actor` ident
 A single-run bundle is a standard ZIP archive containing:
 
 - `trace.json` — manifest with metadata, step list (or nested step tree), and effect entries.
-- `objects/<blake3-hex>` — content-addressed blobs, Merkle trees, CDC chunk manifests, and large spilled effect values (> 64 KB).
-- Optional `signature.sig` (detached Ed25519 signature) or outer `age` encryption envelope.
+- `objects/<blake3-hex>` — content-addressed blobs, Merkle trees, CDC chunk manifests, and large spilled effect values (> 32 KiB by default).
+- Optional `signature` entry (detached Ed25519 signature) or outer `age` encryption envelope.
 
 ## Divergence Classifications
 
@@ -64,4 +64,4 @@ When replay does not match the recording, Zygote stops at the first divergence a
 
 ## Deterministic Execution Boundaries
 
-Zygote guarantees deterministic replay for everything that crosses the harness or Go `trace` boundary. State that bypasses the boundary (uninstrumented wall-clock calls, unsynchronized map iteration, direct writes outside VFS) surfaces as a `world-mismatch` or `effect-mismatch` divergence rather than silently drifting.
+Zygote verifies instrumented harness effects and recorded virtual filesystem (`vfs.World`) state at each step boundary. Uninstrumented nondeterminism (wall-clock calls, unsynchronized map iteration, or external state) is only detected if it alters an instrumented effect request, step name, or VFS world hash. Direct host filesystem writes, direct network calls, or other side effects performed outside the harness or VFS boundary can occur without detection unless isolated externally.

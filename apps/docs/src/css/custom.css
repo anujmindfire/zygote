@@ -32,13 +32,13 @@
 }
 
 [data-theme='dark'] {
-  --ifm-color-primary: #f01622;
-  --ifm-color-primary-dark: #d91420;
-  --ifm-color-primary-darker: #c5131e;
-  --ifm-color-primary-darkest: #a5101a;
-  --ifm-color-primary-light: #f42832;
-  --ifm-color-primary-lighter: #f7777f;
-  --ifm-color-primary-lightest: #fbaaaa;
+  --ifm-color-primary: #f7777f;
+  --ifm-color-primary-dark: #f45e68;
+  --ifm-color-primary-darker: #f2515c;
+  --ifm-color-primary-darkest: #ec2f3c;
+  --ifm-color-primary-light: #fa9097;
+  --ifm-color-primary-lighter: #fb9da3;
+  --ifm-color-primary-lightest: #fdc4c8;
   --docusaurus-highlighted-code-line-bg: rgba(240, 22, 34, 0.3);
   --ifm-background-color: #0d0d0d;
   --ifm-navbar-background-color: rgba(13, 13, 13, 0.9);
@@ -102,9 +102,9 @@
   backdrop-filter: none;
 }
 
-/* Hide "Back to main menu" button in mobile sidebar drawer */
-.navbar-sidebar__back {
-  display: none !important;
+/* Keep the mobile navigation drawer fully opaque so page content does not bleed through */
+.navbar-sidebar {
+  background-color: var(--ifm-background-color);
 }
 
 .navbar__logo img {

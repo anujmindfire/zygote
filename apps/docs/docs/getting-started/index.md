@@ -17,7 +17,7 @@ Install the `zyg` CLI from GitHub Releases or build from source, then run your f
 
 ## Install from GitHub Releases
 
-Download the archive for your OS and architecture along with `checksums.txt` from [GitHub Releases](https://github.com/mindfire-test/zygote/releases):
+Prebuilt static binaries are currently published as a **personal-fork prerelease** (`v0.1.0-rc.2`) on [`anujmindfire/zygote`](https://github.com/anujmindfire/zygote/releases/tag/v0.1.0-rc.2). When migrating to the official `mindfiredigital/zygote` repository, update `RELEASE_OWNER` and `VERSION` accordingly.
 
 | OS | Architecture | Archive |
 |---|---|---|
@@ -32,8 +32,10 @@ Download the archive for your OS and architecture along with `checksums.txt` fro
 ### Linux
 
 ```bash
+RELEASE_OWNER="anujmindfire" # update to mindfiredigital after official release
+VERSION="v0.1.0-rc.2"
 ARCH="x86_64" # or arm64
-BASE="https://github.com/mindfire-test/zygote/releases/latest/download"
+BASE="https://github.com/${RELEASE_OWNER}/zygote/releases/download/${VERSION}"
 
 curl -fsSLO "${BASE}/zygote_Linux_${ARCH}.tar.gz"
 curl -fsSLO "${BASE}/checksums.txt"
@@ -49,8 +51,10 @@ export PATH="$HOME/.local/bin:$PATH"
 ### macOS
 
 ```bash
+RELEASE_OWNER="anujmindfire" # update to mindfiredigital after official release
+VERSION="v0.1.0-rc.2"
 ARCH="arm64" # or x86_64 for Intel Macs
-BASE="https://github.com/mindfire-test/zygote/releases/latest/download"
+BASE="https://github.com/${RELEASE_OWNER}/zygote/releases/download/${VERSION}"
 
 curl -fsSLO "${BASE}/zygote_Darwin_${ARCH}.tar.gz"
 curl -fsSLO "${BASE}/checksums.txt"
@@ -64,16 +68,21 @@ sudo mv zyg /usr/local/bin/zyg
 ### Windows (PowerShell)
 
 ```powershell
+$ReleaseOwner = "anujmindfire" # update to mindfiredigital after official release
+$Version = "v0.1.0-rc.2"
 $Arch = "x86_64" # or arm64
-$Base = "https://github.com/mindfire-test/zygote/releases/latest/download"
+$Base = "https://github.com/$ReleaseOwner/zygote/releases/download/$Version"
 
 Invoke-WebRequest "$Base/zygote_Windows_$Arch.zip" -OutFile "zygote_Windows_$Arch.zip"
 Invoke-WebRequest "$Base/checksums.txt" -OutFile "checksums.txt"
 
-Get-FileHash "zygote_Windows_$Arch.zip" -Algorithm SHA256
-Select-String "zygote_Windows_$Arch.zip" checksums.txt
+$Expected = (Select-String "zygote_Windows_$Arch.zip" checksums.txt).Line.Split()[0].ToLower()
+$Actual = (Get-FileHash "zygote_Windows_$Arch.zip" -Algorithm SHA256).Hash.ToLower()
+if ($Actual -ne $Expected) { throw "Checksum mismatch: $Actual != $Expected" }
 
-Expand-Archive "zygote_Windows_$Arch.zip" -DestinationPath "$HOME\bin"
+Expand-Archive "zygote_Windows_$Arch.zip" -DestinationPath "$HOME\bin" -Force
+$env:PATH = "$HOME\bin;$env:PATH"
+& "$HOME\bin\zyg.exe" --version
 ```
 
 ## Build from Source

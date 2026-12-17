@@ -10,7 +10,7 @@ readme = "README.md"
 authors = [
     {name = "Mindfire", email = "oss@mindfire.com"}
 ]
-license = "Apache-2.0"
+license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.7"
 dependencies = []

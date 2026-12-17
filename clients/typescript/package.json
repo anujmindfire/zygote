@@ -34,7 +34,7 @@
     "test": "tsc -p tsconfig.test.json && node dist-test/tests/test_client.js"
   },
   "author": "Mindfire",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "devDependencies": {
     "typescript": "^5.0.0",
     "@types/node": "^20.0.0"

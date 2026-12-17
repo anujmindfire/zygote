@@ -23,7 +23,7 @@ Zygote fills the gap of **`git bisect` for AI agents**.
 ## Key Capabilities
 
 - **Content-addressed filesystem snapshots (`vfs`):** Every file and directory tree is hashed with 32-byte BLAKE3 Merkle roots. Capturing a snapshot or forking a world at any step is an `O(1)` struct copy.
-- **Deterministic offline replay (`journal` + `trace`):** Recorded model responses, tool outputs, and clocks are replayed in order with zero live API calls and zero network traffic.
+- **Deterministic effect replay (`journal` + `trace`):** Recorded harness effects (model responses, tool outputs, clocks) are replayed in order from the bundle without re-invoking recorded model or tool APIs. Note that Zygote does not sandbox the agent process; enforce network isolation externally if strict offline execution is required.
 - **Pinpointed divergence detection:** Replay reports the exact step, divergence class (`world-mismatch`, `step-mismatch`, `effect-mismatch`, `unconsumed-effects`, `unexpected-effect`), and changed file paths.
 - **Live continuation & what-if replay:** Replay up to step `K` and switch to live recording (`--until K --continue-live`), or substitute a single recorded effect (`--substitute`) to test alternate tool or model answers.
 - **CI regression verification:** Replay an entire recording corpus in parallel (`zyg verify --corpus`), generate Markdown PR summaries, and track intentional changes with versioned approvals.
@@ -37,7 +37,7 @@ Every `zyg record` run produces a single, self-contained `.zip` archive that can
 run.zip
 ├── trace.json       # Run metadata, ordered steps with BLAKE3 roots, and effect journal
 ├── objects/         # Content-addressed file blobs and canonical Merkle trees (optional zstd)
-└── signature.sig    # Optional detached Ed25519 signature over RFC 8785 canonical metadata
+└── signature        # Optional detached Ed25519 signature over RFC 8785 canonical metadata
 ```
 
 ## See It In Action
@@ -62,7 +62,7 @@ Record once, replay anywhere offline:
 # 1. Record an agent run into a portable bundle
 zyg record --dir ./workspace --agent "python3 $(pwd)/agents/agent.py" -o run.zip
 
-# 2. Replay offline with zero live model calls and zero network access
+# 2. Replay deterministically using recorded harness effects
 zyg replay run.zip --agent "python3 $(pwd)/agents/agent.py"
 
 # 3. Inspect steps, diff snapshots, or materialize any step's workspace
@@ -75,7 +75,7 @@ zyg fork run.zip 1 --into ./restored-step-1
 
 | Capability | Zygote | Traditional Logs / LLM Tracing | Container / VM Snapshots |
 |---|---|---|---|
-| **Offline deterministic replay (zero model calls)** | Yes (effect substitution) | No (observability only) | No (re-runs live APIs) |
+| **Deterministic effect replay (without re-calling recorded APIs)** | Yes (harness effect substitution) | No (observability only) | No (re-runs live APIs) |
 | **Exact step-level filesystem Merkle hashes** | Yes (32-byte BLAKE3 roots) | No | Coarse disk images |
 | **Fork a world at any step** | O(1) struct copy (`~20 ns`) | No | Heavy disk/memory clone |
 | **Pinpoint first diverging step & file diff** | Yes (`world-mismatch` / `effect-mismatch`) | Manual log inspection | Manual diff |

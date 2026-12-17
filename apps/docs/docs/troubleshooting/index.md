@@ -82,8 +82,8 @@ zyg replay run.zip --agent "python3 $(pwd)/agents/agent.py" --json
 **Solutions:**
 
 - A secret in your workspace or effect payload matched one of the embedded rules in `internal/redact/rules.toml`
-- Remove the secret from the workspace, or add an explicit `redact` or `digest_only` rule in `<dir>/.zygote/redact.yaml`
-- Verify that all policy actions are strictly `block`, `redact`, or `digest_only`
+- Remove the secret from the workspace, or add an explicit `redact` or `digest-only` rule in `<dir>/.zygote/redact.yaml`
+- Verify that all policy actions are strictly `block`, `redact`, `digest-only`, or `ignore`
 
 ### Problem: Encrypted bundle fails to open (exit code `2`)
 

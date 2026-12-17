@@ -18,10 +18,12 @@ The canonical, normative specification for Zygote's binary tree encoding, `trace
 ```text
 run.zip
 ├── trace.json                 # Recording manifest (version, meta, steps, effects, fidelity)
-├── signature.sig              # Optional detached Ed25519 signature over RFC 8785 canonical manifest
+├── signature                  # Optional detached Ed25519 signature over RFC 8785 canonical manifest
 └── objects/
-    └── <64-hex blake3 hash>   # Blobs, canonical Merkle trees, CDC manifests, spilled effects (>64 KB)
+    └── <64-hex blake3 hash>   # Blobs, canonical Merkle trees, CDC manifests, spilled effects (> 32 KiB default)
 ```
+
+- Effect values strictly larger than `trace.DefaultSpillThreshold` (`32 KiB`, configurable via `trace.WithSpillThreshold`; values `<= 32 KiB` remain inline in `trace.json`, negative disables spilling) are stored in `objects/` and referenced via `value_ref` / `value_size`.
 
 - When encrypted with `age`, the entire `.zip` stream is wrapped in an `age` envelope (header `age-encryption.org/v1`).
 - When compressed with `--compress`, individual objects under `objects/` are zstd-compressed and transparently verified against their uncompressed BLAKE3 hash on import.

@@ -14,7 +14,7 @@ Zygote does not replace your execution runtime. Instead, `source.Adapter` implem
 | Adapter | Go Module | Fidelity | Prerequisites / Credentials | Test Status |
 |---|---|---|---|---|
 | **Localdir** | Root (`source/localdir`) | **Tier A** (full file capture, permissions, exclusions) | Local directory | Unit + conformance passing |
-| **AgentOS** | `source/agentos` | **Tier B** (step-boundary capture via VM API) | `AGENTOS_API_KEY`, VM ID, optional endpoint | Unit + conformance passing; 1 live integration test skipped without credentials |
+| **AgentOS** | `source/agentos` | **Tier B** (step-boundary capture via VM API) | `AGENTOS_VM_TOKEN`, `AGENTOS_ENDPOINT`, VM ID | Unit + conformance passing; 1 live integration test skipped without credentials |
 | **E2B** | `source/e2b` | **Tier B** (step-boundary capture via E2B sandbox API) | `E2B_API_KEY`, Sandbox ID | Unit + conformance passing; 1 live integration test skipped without credentials |
 | **Daytona** | `source/daytona` | **Tier B** (step-boundary capture via Daytona SDK) | `DAYTONA_API_KEY`, Sandbox ID/Name | Unit + conformance passing; 1 live integration test skipped without credentials |
 | **OCI** | `source/oci` | **Tier B** (container archive API via Docker/Podman socket) | `DOCKER_HOST` / container engine + `OCI_CONTAINER_ID` | Unit + conformance passing; 1 live integration test skipped without live container |
@@ -41,7 +41,7 @@ if err := localdir.New("./restored").Apply(ctx, forkedWorld); err != nil {
 ## AgentOS (`source/agentos`)
 
 - **Constructor:** `agentos.New(ctx, vmID, root, opts...)` (`WithEndpoint`, `WithHTTPClient`)
-- **Credentials:** `AGENTOS_API_KEY` (scrubbed from all error messages).
+- **Credentials & Configuration:** `AGENTOS_VM_TOKEN` (required; scrubbed from all error messages) and `AGENTOS_ENDPOINT` (or `WithEndpoint`).
 - **Security:** Enforces strict path validation and response size caps.
 
 ## E2B (`source/e2b`)

@@ -36,14 +36,14 @@ Reports are reviewed and addressed promptly by maintainers. For non-security bug
 - **Filesystem Confinement:** `materialise` RPCs are confined to `--dir` during `zyg record` and disabled during CLI `zyg replay` and `--continue-live`. All MCP tool paths are confined to `--root`, rejecting `..` traversal, NUL bytes, and symlinks at every path component.
 - **Bounded Archive Imports:** Bundle and multi-run archive readers enforce read-time byte limits, reject special files and zip-slip entries, and cap Zstandard decompression expansion to prevent zip and decompression bombs.
 - **Fail-Closed Redaction:** Bundle export scans files and effects against embedded secret rules and aborts if an unpermitted secret is detected.
-- **Zero Ambient Network During Replay:** `zyg replay` and `zyg verify` satisfy agent requests strictly from the recorded effect journal without making live API calls.
+- **Harness Effect Substitution vs. Process Isolation:** During `zyg replay` and `zyg verify --corpus`, recorded harness effect RPCs are served from the bundle's journal rather than calling recorded upstream APIs. During `--continue-live`, steps `0..K` replay from the journal and steps `> K` record live. Zygote does **not** sandbox the child agent process from the host network or filesystem — direct network calls or host writes outside the harness still execute unless isolated externally (for example, via a container or network namespace).
 
 ## Integrity, Authenticity & Confidentiality
 
 | Property | Mechanism in Zygote | What It Proves / Protects |
 |---|---|---|
-| **Integrity** | BLAKE3 content-addressed object hashes + Merkle tree verification (`zyg verify`) | Detects corruption or bit-flipping of any file, tree, or effect |
-| **Authenticity** | Detached Ed25519 signature over RFC 8785 canonical manifest (`--sign`, `--verify-key`) | Proves the bundle was produced by a holder of the signing key and was not tampered with |
+| **Integrity (unsigned)** | BLAKE3 content-addressed object hashes + Merkle tree verification (`zyg verify`) | Detects corruption of any stored file blob, Merkle tree, spilled effect (`> 32 KiB`), or step root hash. Note: unsigned inline effect values (`<= 32 KiB` stored inline in `trace.json`) are not independently content-addressed; use `--sign` / `--verify-key` to detect manifest tampering. |
+| **Authenticity & full manifest integrity** | Detached Ed25519 signature (`signature` entry) over RFC 8785 canonical `trace.json` (`--sign`, `--verify-key`) | Cryptographically proves the entire manifest (including inline effect values, step hashes, and metadata) was produced by the signing key holder and has not been modified |
 | **Confidentiality** | `age` X25519 recipient or scrypt passphrase encryption (`--encrypt`) | Prevents unauthorized parties from reading prompts, code, or effects |
 
 ## Secret Detection & Redaction
@@ -58,7 +58,7 @@ Before exporting a bundle, Zygote scans all files (including CDC-chunked files) 
 6. `anthropic-api-key`
 7. `openai-api-key`
 
-Action precedence is always `block > digest_only > redact`, regardless of match offset.
+Action precedence is always `block > digest-only > redact`, regardless of match offset.
 
 ### Policy Configuration (`.zygote/redact.yaml`)
 
@@ -69,15 +69,16 @@ rules:
   - id: aws-access-token
     action: redact
   - id: stripe-secret-key
-    action: digest_only
+    action: digest-only
   - path: "*.csv"
-    action: digest_only
+    action: digest-only
 ```
 
 Supported actions:
 - `block` (default): Abort export immediately.
 - `redact`: Replace matched secret spans (including overlapping findings) with `***`.
-- `digest_only`: Strip raw file content while keeping digest and metadata integrity.
+- `digest-only`: Strip raw file content while keeping digest and metadata integrity.
+- `ignore`: Allow the matched finding without modification.
 
 Post-process an existing bundle:
 

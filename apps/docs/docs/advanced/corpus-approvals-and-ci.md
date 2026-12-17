@@ -24,13 +24,15 @@ merged 2 runs into corpus.zip (18 objects, 6 shared)
 
 - Identical content-addressed objects across runs are stored **once** under `objects/<blake3-hex>`.
 - `runs.json` indexes each run (`runs/<name>/trace.json`).
-- Extract back into byte-identical single-run bundles:
+- Extract runs back into standalone single-run bundles:
 
 ```bash
 zyg split corpus.zip -o ./extracted-runs
 # Or extract specific runs:
 zyg split corpus.zip -o ./extracted-runs --run run-a
 ```
+
+- **Equivalence & signatures:** `merge` and `split` preserve **content and replay equivalence** (identical `trace.json` step roots, effects, and content-addressed objects), not guaranteed byte-for-byte ZIP archive identity (ZIP timestamps, compression flags, or archive framing may differ). In addition, detached Ed25519 signatures on signed input bundles are not preserved across `merge`/`split`, so extracted bundles cannot be verified with the original signature without re-signing.
 
 ## Corpus Verification (`zyg verify --corpus`)
 
@@ -96,6 +98,18 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Install zyg CLI
+        env:
+          RELEASE_OWNER: anujmindfire # update to mindfiredigital after official release
+          ZYG_VERSION: v0.1.0-rc.2
+        run: |
+          BASE="https://github.com/${RELEASE_OWNER}/zygote/releases/download/${ZYG_VERSION}"
+          curl -fsSLO "${BASE}/zygote_Linux_x86_64.tar.gz"
+          curl -fsSLO "${BASE}/checksums.txt"
+          grep "zygote_Linux_x86_64.tar.gz" checksums.txt | sha256sum -c -
+          tar -xzf zygote_Linux_x86_64.tar.gz zyg
+          install -m 0755 zyg /usr/local/bin/zyg
+          zyg --version
       - name: Replay corpus
         run: |
           zyg verify \

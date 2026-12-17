@@ -12,7 +12,8 @@ Zygote exposes ten agent-facing tools over the [Model Context Protocol (MCP)](ht
 ## Starting the Server
 
 ```bash
-zyg mcp --root /path/to/workspace
+mkdir -p ./workspace
+zyg mcp --root ./workspace
 ```
 
 - **Transport:** Line-delimited JSON-RPC over `stdin`/`stdout` (powered by `github.com/modelcontextprotocol/go-sdk/mcp`).
@@ -83,19 +84,26 @@ Redact the active run (fail-closed) and export a `.zip` bundle atomically under 
 - **Output:** `path: string`, `steps: int`, `effects: int`, `has_raw_prompts: bool`
 
 ### 10. `replay.verify`
-Verify a bundle's cryptographic integrity and optionally compare caller-supplied step hashes against the bundle.
-- **Input:** `bundle: string` *(required; under `--root`)*, `steps?: Array<{ name: string, world_hash: string }>` *(steps after `init`, in order)*
-- **Output:** `valid: bool`, `status: "match" | "diverged" | "invalid"`, `message?: string`, `complete: bool`, `steps: RecordedStep[]`, `checks: StepCheck[]`, `divergence?: { class, step, message }`
+Verify a bundle's cryptographic integrity and compare caller-supplied step hashes against the bundle.
+- **Input:** `bundle: string` *(required; under `--root`)*, `steps?: Array<{ name: string, world_hash: string }>` *(all recorded post-`init` steps, in order)*
+- **Output:** `valid: bool`, `status: "match" | "diverged" | "incomplete" | "invalid"`, `message?: string`, `complete: bool`, `steps: RecordedStep[]`, `checks: StepCheck[]`, `divergence?: { class, step, message }`
+- **Status semantics:**
+  - `match`: All recorded post-`init` steps were supplied and matched (`complete: true`, `valid: true`).
+  - `diverged`: Bundle integrity is valid (`valid: true`), but a supplied step name or world hash differed (`divergence.class` is `step-mismatch` or `world-mismatch`).
+  - `incomplete`: Fewer post-`init` steps than recorded were supplied (including omitting `steps`), returning `complete: false` and `valid: false`.
+  - `invalid`: Bundle failed integrity or format validation (`valid: false`).
 
 ## Complete Python MCP Client Example
 
 ```python
 import asyncio
+import os
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 
 async def main() -> None:
+    os.makedirs("./workspace", exist_ok=True)
     server = StdioServerParameters(command="zyg", args=["mcp", "--root", "./workspace"])
     async with stdio_client(server) as (read, write):
         async with ClientSession(read, write) as session:

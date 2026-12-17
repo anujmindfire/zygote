@@ -33,7 +33,7 @@ Optional recording flags:
 
 - `--compress`: Compress bundle objects with Zstandard (`zstd`).
 - `--auto-step`: Automatically derive steps from tool effects (`tool:*`).
-- `--sign --key signing.key`: Attach an Ed25519 signature (`signature.sig`).
+- `--sign --key signing.key`: Attach an Ed25519 signature (`signature` entry).
 - `--encrypt --recipient <age-pubkey>` or `--encrypt --passphrase`: Encrypt the output bundle with `age`.
 
 ## Listing Steps (`zyg steps`)
@@ -53,7 +53,7 @@ Example output:
 ## Inspecting Metadata & Effects (`zyg inspect`)
 
 ```bash
-# Print bundle metadata (including continuation provenance and fidelity tier)
+# Print bundle metadata (recording metadata map, including continuation provenance when present)
 zyg inspect recordings/first-run.zip --meta
 
 # Print the recorded effect journal
@@ -65,7 +65,7 @@ zyg inspect recordings/first-run.zip --meta --effects --verify-key signing.pub
 
 ## Comparing Filesystem Snapshots (`zyg diff`)
 
-Compare any two step indices to see added (`+`), modified (`~`), and deleted (`-`) paths:
+Compare any two step indices to see `[ADDED]`, `[MODIFIED]`, and `[DELETED]` paths:
 
 ```bash
 zyg diff recordings/first-run.zip 0 2
@@ -74,20 +74,21 @@ zyg diff recordings/first-run.zip 0 2
 Example output:
 
 ```text
-+ report.txt
-~ src/config.json
+[ADDED]    report.txt
+[MODIFIED] src/config.json
+[DELETED]  tmp/old.txt
 ```
 
 ## Materializing a Snapshot (`zyg fork`)
 
-Restore the exact filesystem state of any recorded step into a target directory:
+Restore the recorded files of any step into a **new or empty** target directory:
 
 ```bash
 zyg fork recordings/first-run.zip 1 --into ./restored-step-1
 ls -la ./restored-step-1
 ```
 
-`zyg fork` writes files with their recorded permissions and rejects any path traversal attempts.
+`zyg fork` writes recorded files with their recorded permissions and rejects path traversal and symlink escapes. Always target a new or empty directory: `source/localdir.Apply` writes the snapshot's files without deleting unrelated pre-existing files or resetting the file modes of pre-existing files in a populated directory.
 
 ## Troubleshooting
 

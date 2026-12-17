@@ -27,7 +27,7 @@ const features: FeatureItem[] = [
   {
     title: 'Deterministic Replay',
     description:
-      'Replay recorded agent runs completely offline with zero model API calls and zero network access by substituting recorded effects.',
+      'Replay recorded harness effects from the bundle in order without re-calling recorded model or tool APIs.',
     link: '/docs/features#deterministic-replay-and-divergence',
     icon: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -132,8 +132,8 @@ const workflowSteps = [
   },
   {
     step: '2',
-    title: 'Replay offline',
-    description: 'Re-run your agent against run.zip with zero live model calls and zero network traffic.',
+    title: 'Replay deterministically',
+    description: 'Re-run your agent against run.zip with recorded harness effects substituted from the bundle instead of live recorded APIs.',
   },
   {
     step: '3',
@@ -277,7 +277,7 @@ export default function Home(): ReactNode {
             Ready to get started?
           </Heading>
           <p className={styles.ctaSubtitle}>
-            Record your first agent run in minutes, replay it offline with zero model calls, and catch divergence at the exact step.
+            Record your first agent run in minutes, replay recorded effects deterministically, and catch divergence at the exact step.
           </p>
           <Link className={styles.ctaButton} to="/docs/introduction">
             Get Started

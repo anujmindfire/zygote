@@ -16,14 +16,15 @@ The Python SDK (`clients/python/`) provides a zero-dependency JSON-RPC 2.0 stdio
 
 ## Build and Install from a Local Wheel
 
+Run from the repository root so `.venv` and `agents/` stay in the same working directory:
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 
 python -m pip install --upgrade pip build
-cd clients/python
-python -m build
-python -m pip install dist/zygote_harness-0.1.0-py3-none-any.whl
+python -m build clients/python
+python -m pip install clients/python/dist/zygote_harness-0.1.0-py3-none-any.whl
 ```
 
 ## Public API Reference
@@ -81,7 +82,7 @@ if __name__ == "__main__":
 ### Record, Replay & Trigger Divergence
 
 ```bash
-mkdir -p workspace
+mkdir -p workspace agents
 
 # Record
 zyg record --dir ./workspace --agent "$(pwd)/.venv/bin/python $(pwd)/agents/py_agent.py" -o py-run.zip

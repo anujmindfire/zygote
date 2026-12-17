@@ -9,16 +9,46 @@ slug: /examples
 
 Every example below is executable against `zyg` and uses synthetic values only.
 
+## Prerequisites: Create Sample Workspace & Agent
+
+Run these commands in an empty working directory to create the sample `workspace/`, `recordings/`, and `agents/agent.py` used by all examples below:
+
+```bash
+mkdir -p workspace recordings agents
+printf 'seed\n' > workspace/input.txt
+
+cat <<'EOF' > agents/agent.py
+import base64
+import json
+import os
+import sys
+
+
+def rpc(method, params, req_id):
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}) + "\n")
+    sys.stdout.flush()
+    resp = json.loads(sys.stdin.readline())
+    if "error" in resp:
+        raise RuntimeError(resp["error"])
+    return resp["result"]
+
+
+rpc("handshake", {"version": 1}, 1)
+ans = rpc("effect", {"op": "model", "key": "summary", "value": base64.b64encode(b"v1 summary").decode()}, 2)
+report = os.environ.get("REPORT_OVERRIDE", base64.b64decode(ans["value"]).decode())
+rpc("fs.write", {"path": "report.txt", "data": base64.b64encode(report.encode()).decode(), "mode": 0o644}, 3)
+rpc("step", {"name": "write-report"}, 4)
+rpc("done", {}, 5)
+EOF
+```
+
 ## 1. Basic Recording, Replay & Divergence
 
 ```bash
-mkdir -p workspace recordings
-printf 'seed\n' > workspace/input.txt
-
 # Record (agent uses absolute path because cwd is --dir)
 zyg record --dir ./workspace --agent "python3 $(pwd)/agents/agent.py" -o recordings/run1.zip
 
-# Deterministic offline replay (exit 0)
+# Deterministic replay (recorded harness effects substituted, exit 0)
 zyg replay recordings/run1.zip --agent "python3 $(pwd)/agents/agent.py"
 
 # Trigger divergence (exit 1)
@@ -79,7 +109,7 @@ rules:
   - id: aws-access-token
     action: redact
   - path: "*.csv"
-    action: digest_only
+    action: digest-only
 ```
 
 ```bash

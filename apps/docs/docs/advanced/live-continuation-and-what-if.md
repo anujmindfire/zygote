@@ -48,7 +48,7 @@ zyg replay recordings/first-run.zip \
 - **Checkpoint preservation:** At step `K`, the live `vfs.World` is forked from the verified snapshot at step `K`. Subsequent `fs.read` and `fs.list` calls observe the exact checkpoint filesystem state, and new `fs.write` / `input` / `effect` / `step` calls are recorded into the output bundle.
 - **Full extended harness support:** `fs.read`, `fs.write`, `fs.list`, `input`, `done`, streamed chunk effects, and actor/nested steps work across both phases.
 - **Fail-closed materialisation:** During CLI `--continue-live`, `materialise` RPCs fail closed because no host materialisation root is configured (`NFR-4.1`).
-- **Original bundle immutability:** `-o` must differ from the input bundle path (attempting to overwrite the input exits `3`).
+- **Original bundle immutability:** `-o` must resolve to a distinct output file (relative/absolute aliases, normalized paths, symlinks, symlinked parent directories, and hard links pointing to the input bundle are rejected with exit `3` before opening or modifying the file).
 - **Provenance metadata:** The new bundle records `continued_from_bundle` and `continued_from_step` in `trace.json` metadata.
 - **Redaction & encryption:** Applies `--policy` (default `.zygote/redact.yaml`, fail-closed) and optional `--encrypt` flags before writing `-o`.
 

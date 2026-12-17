@@ -15,7 +15,7 @@ Zygote is implemented in Go (`1.26.10+`) with 7 direct root dependencies and cle
 |---|---|---|
 | `vfs` | Content-addressed CoW virtual filesystem (`io/fs` compliant) | `NewMemStore`, `NewDiskStore`, `NewCompressedDiskStore`, `NewWorld`, `Fork`, `World.{WriteFile,WriteFileChunked,ReadFile,Remove,Snapshot,ApplyBatch,Store}`, `BuildSnapshot`, `Diff`, `Verify`, `VerifySnapshots`, `ParseHash`, `GC` |
 | `journal` | Ordered effect log, streaming chunks, strict multi-actor scheduler | `NewRecorder`, `NewReplayer`, `Replay`, `ReplayChunks`, `ReplayChunksWithActor`, `DivergenceError`, `ValidateChunks` |
-| `trace` | Runs, steps, inputs, rewind, portable bundles, signing, encryption, multi-run archives, live continuation | `Record`, `Replay`, `ReplayWithSubstitution`, `ContinueFromStep`, `ExportFile`, `ImportFile`, `ImportBytes`, `ImportWithOptions`, `RedactBundle`, `MergeFiles`, `SplitFile`, `VerifySignature` |
+| `trace` | Runs, steps, inputs, rewind, portable bundles, signing, encryption, multi-run archives, live continuation | `Record`, `Replay`, `ReplayWithSubstitution`, `ContinueFromStep`, `ExportFile`, `ExportSignedFile`, `ImportFile`, `ImportBytes`, `ImportVerifiedFile`, `VerifyManifest`, `VerifyManifestBytes`, `RedactBundle`, `MergeFiles`, `SplitFile` |
 | `harness` | Line-delimited JSON-RPC 2.0 stdio server & handlers | `NewServer`, `Server.SetRequireHandshake`, `NewRecordHandler`, `NewReplayHandler`, `NewContinueHandler`, `SetMaterialiseRoot`, `ExtendedHandler`, `ActorHandler`, `ChunkedHandler` |
 | `mcp` | 10-tool confined Model Context Protocol server | `NewServer`, `Serve`, `Options`, `DefaultMaxRead` |
 
@@ -62,14 +62,17 @@ func main() {
 	store := vfs.NewMemStore()
 	rec := trace.Record(store)
 	rec.Step("init")
-	if err := runAgent(rec.World(), rec.Model, func(n string) error { rec.Step(n); return nil }, ""); err != nil {
+	recordModel := func(key string, fn func() ([]byte, error)) ([]byte, error) {
+		return rec.Recorder().Record("model", key, fn)
+	}
+	if err := runAgent(rec.World(), recordModel, func(n string) error { rec.Step(n); return nil }, ""); err != nil {
 		log.Fatal(err)
 	}
 	if err := trace.ExportFile("run.zip", store, rec.Recording()); err != nil {
 		log.Fatal(err)
 	}
 
-	// 2. Replay on a fresh store (zero model calls)
+	// 2. Replay on a fresh store (recorded effects substituted from the bundle)
 	replayStore := vfs.NewMemStore()
 	bundle, err := trace.ImportFile("run.zip", replayStore)
 	if err != nil {
@@ -79,9 +82,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	replayModel := func(key string, _ func() ([]byte, error)) ([]byte, error) {
+		return rep.ReplayEffect("model", key)
+	}
 	err = runAgent(
 		rep.World(),
-		func(key string, _ func() ([]byte, error)) ([]byte, error) { return rep.Model(key) },
+		replayModel,
 		func(n string) error { _, err := rep.Step(n); return err },
 		"changed output",
 	)
@@ -95,6 +101,6 @@ func main() {
 
 ## Error Handling, Context & Concurrency
 
-- **Sentinel & typed errors:** Use `errors.Is` (`vfs.ErrNotFound`, `vfs.ErrNotDir`, `vfs.ErrIsDir`, `vfs.ErrInvalidPath`, `source.ErrPathEscape`, `trace.ErrEncrypted`, `trace.ErrSignatureInvalid`) and `errors.As` (`*journal.DivergenceError`).
+- **Sentinel & typed errors:** Use `errors.Is` (`vfs.ErrNotFound`, `vfs.ErrNotDir`, `vfs.ErrIsDir`, `vfs.ErrInvalidPath`, `source.ErrPathEscape`, `trace.ErrEncrypted`, `trace.ErrInvalidSignature`, `trace.ErrNoSignature`) and `errors.As` (`*journal.DivergenceError`).
 - **Context cancellation:** `vfs.Verify`, `vfs.VerifySnapshots`, `vfs.GC`, `source.Adapter.{Load,Apply}`, and `mcp.Serve` accept `context.Context` and abort promptly on cancellation.
 - **Concurrency:** `vfs.MemStore`, `vfs.DiskStore`, `journal.Replayer`, `trace.RunRecorder`, `trace.RunReplayer`, and `trace.ContinuationRunner` are goroutine-safe (`ContinuationRunner.WithWorld` serializes VFS operations against step transitions). Individual `vfs.World` instances are designed for single-goroutine mutation — fork a world (`vfs.Fork`) for concurrent branches.

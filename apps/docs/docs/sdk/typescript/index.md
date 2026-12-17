@@ -94,16 +94,40 @@ const { ZygoteClient } = require('zygote-harness');
 
 ## Cross-Language Replay (Python ↔ TypeScript)
 
-Because both SDKs speak identical JSON-RPC 2.0 frames over stdio:
+Because both SDKs speak identical JSON-RPC 2.0 frames over stdio, create a matching Python agent at `agents/py_greet.py` using the same effect (`op="model"`, `key="greeting"`, `value=b"hello cross-lang"`) and step name (`"greet"`):
+
+```python
+import sys
+from zygote_harness import ZygoteClient
+
+
+def main() -> None:
+    client = ZygoteClient()
+    try:
+        client.handshake(1)
+        ans = client.effect("model", "greeting", b"hello cross-lang")
+        client.step("greet")
+        sys.stderr.write(f"Answer: {ans.decode('utf-8')}\n")
+    finally:
+        client.close()
+
+
+if __name__ == "__main__":
+    main()
+```
+
+Run cross-language replay in both directions (assuming `zygote-harness` is installed in both your Python environment and Node.js project):
 
 ```bash
+mkdir -p workspace
+
 # 1. Record with Python agent
 zyg record --dir ./workspace --agent "python3 $(pwd)/agents/py_greet.py" -o cross.zip
 
-# 2. Replay the exact same bundle with the Node.js / TypeScript agent
+# 2. Replay the exact same bundle with the Node.js / TypeScript agent (exit 0)
 zyg replay cross.zip --agent "node $(pwd)/agents/ts_agent.js"
 
-# 3. Reverse direction: record with Node.js, replay with Python
+# 3. Reverse direction: record with Node.js, replay with Python (exit 0)
 zyg record --dir ./workspace --agent "node $(pwd)/agents/ts_agent.js" -o cross-ts.zip
 zyg replay cross-ts.zip --agent "python3 $(pwd)/agents/py_greet.py"
 ```

@@ -14,6 +14,7 @@ Zygote provides end-to-end capabilities for recording, replaying, inspecting, br
 `zyg record` loads `--dir` as step `0` (`init`), launches your agent over the JSON-RPC 2.0 stdio harness, records every effect and world-state step, applies fail-closed secret redaction (`<dir>/.zygote/redact.yaml`), and writes a self-contained `.zip` bundle.
 
 ```bash
+mkdir -p recordings
 # Record with zstd compression and automatic step derivation from tool effects
 zyg record --dir ./workspace --agent "python3 $(pwd)/agents/agent.py" \
   --compress --auto-step -o recordings/run.zip
@@ -27,14 +28,14 @@ zyg fork recordings/run.zip 1 --into ./restored-step-1
 
 ## Deterministic Replay and Divergence
 
-`zyg replay` re-executes your agent offline with zero live API calls and zero network traffic, substituting recorded effects in order and verifying each step's 32-byte BLAKE3 Merkle root:
+`zyg replay` re-executes your agent by substituting recorded harness effects in order from the bundle and verifying each step's 32-byte BLAKE3 Merkle root (use external process/container isolation if strict network blocking is required):
 
 ```bash
 zyg replay recordings/run.zip --agent "python3 $(pwd)/agents/agent.py" --json
 ```
 
 - **Match (exit `0`):** `{"status":"match"}`
-- **Divergence (exit `1`):** `{"status":"diverged","class":"world-mismatch","step":1,"step_name":"write-report","message":"..."}`
+- **Divergence (exit `1`):** `{"status":"diverged","class":"world-mismatch","step":1,"message":"..."}`
 - **Invalid bundle (exit `2`)** or **Harness/usage error (exit `3`):** `{"status":"error","message":"..."}`
 
 ## Live Continuation
@@ -60,7 +61,9 @@ sequenceDiagram
 ```
 
 ```bash
-TEST_OUTPUT="New report from live continuation" \
+# Replay prefix step 0..1 from recordings/run.zip, then switch to live recording for step 2
+# (using an agent that reads REPORT_OVERRIDE when writing a post-checkpoint file)
+REPORT_OVERRIDE="Updated report from live continuation" \
 zyg replay recordings/run.zip \
   --agent "python3 $(pwd)/agents/agent.py" \
   --until 1 --continue-live \

@@ -6,14 +6,14 @@ sidebar_label: Replay & Divergence
 
 # Replay and Divergence Detection
 
-`zyg replay` re-executes your agent against a recorded bundle completely offline. Every recorded effect is substituted from the bundle's journal, and every step's world hash is verified against the recorded Merkle root.
+`zyg replay` re-executes your agent against a recorded bundle by substituting recorded harness effects from the bundle's journal and verifying each step's world hash against the recorded Merkle root. Zygote does not automatically sandbox the agent process from the host network — direct network calls that bypass the harness can still execute unless you enforce network isolation externally (for example, in a network-isolated container or namespace).
 
 ## Prerequisites
 
 - A valid recording bundle (`run.zip`)
 - The agent command to execute (`--agent`)
 
-## Basic Offline Replay
+## Basic Deterministic Replay
 
 ```bash
 zyg replay recordings/first-run.zip --agent "python3 $(pwd)/agents/agent.py"
@@ -58,7 +58,6 @@ zyg replay recordings/first-run.zip \
   "status": "diverged",
   "class": "world-mismatch",
   "step": 1,
-  "step_name": "write-report",
   "message": "world hash mismatch at step 1"
 }
 ```

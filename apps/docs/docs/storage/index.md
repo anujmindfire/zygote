@@ -9,7 +9,7 @@ slug: /storage
 
 ## Content-Addressed Storage & Deduplication
 
-Both `vfs.MemStore` and `vfs.DiskStore` store every blob, Merkle tree, CDC chunk manifest, and spilled effect (> 64 KB) keyed by its 32-byte **BLAKE3-256** digest:
+Both `vfs.MemStore` and `vfs.DiskStore` store every blob, Merkle tree, CDC chunk manifest, and spilled effect (`> 32 KiB` by default, configurable via `trace.WithSpillThreshold`) keyed by its 32-byte **BLAKE3-256** digest:
 
 - **Deduplication:** Identical files, directories, and subtrees across steps or merged multi-run archives are stored once.
 - **Verification on read:** `DiskStore` verifies BLAKE3 digests on read (including after zstd decompression), detecting on-disk bit rot immediately.
@@ -47,16 +47,16 @@ Zygote enforces all **eight** SRS performance thresholds (`NFR-1.1`–`NFR-1.8`)
 
 Measured locally on an **11th Gen Intel Core i5-1135G7 @ 2.40 GHz (Linux amd64, Go 1.26)** across three independent `make bench` runs (results vary by hardware and CPU governor):
 
-| Requirement | Benchmark | SRS Threshold | Reference Measurement |
+| Requirement | Benchmark | Enforced Gate Threshold (`scripts/check_bench.sh`) | Reference Measurement |
 |---|---|---|---|
 | `NFR-1.1` | `BenchmarkForkLargeWorld` (10k files) | p99 `< 1 µs` | `0.021 µs` p99 (`0 B/op`, `0 allocs/op`) |
 | `NFR-1.2` | `BenchmarkSnapshotLargeWorld` (10k files) | p99 `< 1 µs` | `0.038 µs` p99 (`0 B/op`, `0 allocs/op`) |
 | `NFR-1.3` | `BenchmarkWriteFileLargeWorld` (100k files) | p99 `< 100 µs` | `39.98 – 49.72 µs` p99 (`12.4 KB/op`, `4 allocs/op`) |
-| `NFR-1.4` | `BenchmarkDiffLargeWorld` (10k files, k=5) | `< 10 ms` | `127.8 µs` |
-| `NFR-1.5` | `BenchmarkRecordingOverhead` | `< 50 µs` | `8.91 µs` (`5.6 KB/op`, `5 allocs/op`) |
-| `NFR-1.6` | `BenchmarkReplayThroughput` (200 steps) | `> 10,000 steps/s` | `1.07 ms / 200 steps` (`~187,600 steps/s`) |
-| `NFR-1.7` | `BenchmarkHarnessRoundTrip` | p99 `< 200 µs` | `20.51 µs` p99 |
-| `NFR-1.8` | `BenchmarkImportBundle100k` | `< 5 s` | `0.50 s` |
+| `NFR-1.4` | `BenchmarkDiffLargeWorld` (10k files, k=5) | `< 5 ms` | `127.8 µs` |
+| `NFR-1.5` | `BenchmarkRecordingOverhead` | `< 2 ms` per step | `8.91 µs` (`5.6 KB/op`, `5 allocs/op`) |
+| `NFR-1.6` | `BenchmarkReplayThroughput` (200 steps) | `<= 2 s` (`>= 100 steps/s`) | `1.07 ms / 200 steps` (`~187,600 steps/s`) |
+| `NFR-1.7` | `BenchmarkImportBundle100k` | `< 5 s` | `0.50 s` |
+| `NFR-1.8` | `BenchmarkHarnessRoundTrip` | p99 `< 1 ms` | `20.51 µs` p99 |
 
 ### Scalability Verification
 
