@@ -1,21 +1,124 @@
 name: Release
+
 on:
   push:
     tags:
-      - '*'
+      - "v*"
+
 jobs:
-  goreleaser:
+  test:
+    name: Run Release Verification Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.12"
+
+      - name: Run tests
+        run: make test
+
+  goreleaser:
+    name: Build and Publish GitHub Release
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
         with:
-          go-version: '1.27.1'
-      - uses: goreleaser/goreleaser-action@v5
+          go-version: "1.26.12"
+
+      - name: Build and publish release using GoReleaser
+        uses: goreleaser/goreleaser-action@v7
         with:
-          version: latest
+          version: v2.8.2
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  publish-python:
+    name: Build and Publish Python SDK
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Run Python client tests
+        working-directory: clients/python
+        run: |
+          python -m pip install --upgrade pip build pytest
+          pytest
+
+      - name: Build Python distribution
+        working-directory: clients/python
+        run: python -m build
+
+      - name: Check PyPI publish token
+        id: pypi_token
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          if [ -n "$PYPI_API_TOKEN" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish to PyPI
+        if: startsWith(github.ref, 'refs/tags/v') && steps.pypi_token.outputs.available == 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: clients/python/dist/
+          password: ${{ secrets.PYPI_API_TOKEN }}
+
+  publish-typescript:
+    name: Build and Publish TypeScript SDK
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Build and test TypeScript client
+        working-directory: clients/typescript
+        run: |
+          npm ci
+          npm run build
+          npm test
+
+      - name: Publish to npm
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: clients/typescript
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NODE_AUTH_TOKEN" ]; then
+            npm publish --access public
+          else
+            echo "NPM_TOKEN not configured; skipping npm publish."
+          fi

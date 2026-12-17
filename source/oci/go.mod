@@ -1,0 +1,11 @@
+module github.com/mindfire-test/zygote/source/oci
+
+go 1.26.10
+
+require github.com/mindfire-test/zygote v0.1.0
+
+require (
+	github.com/klauspost/compress v1.20.4 // indirect
+	github.com/klauspost/cpuid/v2 v2.0.9 // indirect
+	lukechampine.com/blake3 v1.4.1 // indirect
+)

@@ -5,11 +5,10 @@
 **The flight recorder for AI agents.**
 Record any agent run, replay it exactly, fork it at the step where it went wrong.
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/mindfire/zygote.svg)](https://pkg.go.dev/github.com/mindfire/zygote)
-[![Go Report Card](https://goreportcard.com/badge/github.com/mindfire/zygote)](https://goreportcard.com/report/github.com/mindfire/zygote)
+[![Go Reference](https://pkg.go.dev/badge/github.com/mindfire-test/zygote.svg)](https://pkg.go.dev/github.com/mindfire-test/zygote)
+[![Go Report Card](https://goreportcard.com/badge/github.com/mindfire-test/zygote)](https://goreportcard.com/report/github.com/mindfire-test/zygote)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-![Go 1.24+](https://img.shields.io/badge/go-1.24%2B-00ADD8.svg)
-![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)
+![Go 1.26.10+](https://img.shields.io/badge/go-1.26.10%2B-00ADD8.svg)
 
 </div>
 
@@ -36,10 +35,12 @@ constant by replaying its recorded answers, so the only thing that could have
 moved the world hash was the agent's own logic — and you get the step and the
 file.
 
-> **Status: v0.x prototype.** The library works, is tested under `-race`, and has
-> zero dependencies. The `zyg` CLI, the language-independent harness, and
-> redaction are specified but **not built** — see [Project status](#project-status).
-> The recording format will break before v1.
+> **Status: v0.x (pre-1.0).** The core library (`vfs`, `journal`, `trace`), the `zyg` CLI,
+> the stdio JSON-RPC harness (with Python and TypeScript clients), redaction,
+> bundle signing/encryption, MCP server, source adapters, and the `spec/v1`
+> conformance suite are implemented and tested under `-race` — see
+> [Project status](#project-status). **Note (SRS §9):** Prior to `v1.0.0`, the
+> bundle and recording format may introduce breaking changes.
 
 ---
 
@@ -85,8 +86,9 @@ trace.ExportFile("run.zip", store, r.Recording())
 Later, on any machine:
 
 ```go
-rec, _, _ := trace.ImportFile("run.zip", vfs.NewMemStore())
-replay := trace.Replaying(store, rec)
+replayStore := vfs.NewMemStore()
+bundle, _ := trace.ImportFile("run.zip", replayStore)
+replay, _ := trace.Replay(replayStore, &bundle)
 
 err := myAgent(replay)   // same code, zero model calls, no network
 // err names the first step whose world differs, if any
@@ -95,13 +97,13 @@ err := myAgent(replay)   // same code, zero model calls, no network
 ## Install
 
 ```bash
-go get github.com/mindfire/zygote
+go get github.com/mindfire-test/zygote
 ```
 
 Or run the end-to-end demonstration without installing anything:
 
 ```bash
-git clone https://github.com/mindfire/zygote && cd zygote
+git clone https://github.com/mindfire-test/zygote && cd zygote
 go test -race ./...
 go run ./cmd/zygdemo
 ```
@@ -122,6 +124,52 @@ the exact step with a file-level diff.
 | **Rewind** | Restore any step exactly after a bad tool call, instead of starting over. |
 | **Deterministic evals** | The nondeterminism is on disk, so the eval measures your agent. |
 | **`io/fs` native** | `*vfs.World` implements `fs.FS`, `fs.ReadFileFS`, `fs.ReadDirFS`, `fs.StatFS`. Passes `fstest.TestFS`. |
+
+## GitHub Action
+
+`zyg verify` runs as a GitHub Action: it replays a committed corpus of recordings on every pull request,
+comments the first diverging step of each recording, and fails the job on any unapproved divergence.
+
+```yaml
+name: zyg verify
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4        # whatever runtime your agent needs
+      - uses: mindfire-test/zygote@<ref>
+        with:
+          corpus: recordings
+          agent: node agent.js
+          passphrase: ${{ secrets.ZYG_PASSPHRASE }}   # only for encrypted bundles
+```
+
+A complete example is in [examples/github-action/zyg-verify.yml](examples/github-action/zyg-verify.yml).
+
+| Input | Default | |
+|---|---|---|
+| `corpus` | required | Directory of committed `*.zip` recordings |
+| `agent` | required | **Trusted input only:** shell command (executed via `sh -c`) that starts your agent |
+| `zyg-version` | `source` | `source` builds zyg from the action's checkout; or a release tag such as `v0.3.0` (downloaded and checked against `checksums.txt`) |
+| `passphrase`, `identity` | | Secrets for encrypted bundles; masked, written to a mode 600 file and passed as `ZYG_PASSPHRASE_FILE` / `ZYG_IDENTITY_FILE` |
+| `approvals` | `<corpus>/.zygote/approvals.yaml` | Approvals file |
+| `timeout` | `5m` | Per-recording time limit |
+| `comment` | `true` | Post or update the pull request comment |
+| `github-token` | `${{ github.token }}` | Token used for the comment |
+
+Outputs: `exit-code` (the `zyg verify` exit code), `report` (path to the JSON report), `markdown` (path to the Markdown report).
+
+The report is always added to the job summary. On `pull_request` events it is also posted as one comment per corpus,
+which later pushes update instead of duplicating. Posting needs `pull-requests: write`. Pull requests from forks get a
+read-only token, so no comment is posted there (and a 403 never fails the job); the result is in the job summary.
+The job fails with `zyg verify`'s exit code; approved divergences do not fail it. Linux and macOS runners only.
+
+**Warning:** `--agent` executes via `sh -c` and is **trusted input only** — never pass untrusted user input or PR-controlled strings to `--agent`, and do not trigger this action with `pull_request_target` on untrusted PR code (use `pull_request` only).
 
 ## How it works
 
@@ -194,16 +242,18 @@ buried.
   a clock read through an uninstrumented path — is not captured. zygote
   *detects* it as divergence with no corresponding code change, which is itself
   a useful bug report.
-- **Concurrency is not solved.** The effect log is one ordered sequence, so a
-  run whose effects are issued concurrently replays faithfully only if that
-  ordering is itself deterministic. Multi-agent runs need per-actor journals and
-  a recorded interleaving. Design target, not a shipped feature.
+- **Concurrency & Multi-Actor Runs.** Multi-agent runs and parallel tools are
+  supported via per-actor journal streams and recorded interleaving schedules
+  (FR-8.6, OD-4). Concurrent actors submit effects tagged with actor identifiers;
+  the deterministic replay scheduler coordinates effect substitution according to
+  the recorded interleaving sequence.
 - **Adapters have honest fidelity tiers.** Tier A captures every file at any
   point (`localdir`). Tier B captures state at step boundaries only. Tier C
   captures only what the runtime chooses to expose.
-- **Bundles contain your source and your prompts.** Redaction and secret
-  scanning are specified for M1 and **not yet implemented**. Until then, treat a
-  bundle as sensitive and do not attach one to a public issue.
+- **Bundles contain your source and your prompts.** Use `zyg redact` with a
+  `.zygote/redact.yaml` policy to strip secrets or exclude sensitive paths, and
+  `--encrypt` (age X25519 recipients or passphrase) when sharing bundles. Treat
+  unredacted bundles as sensitive and do not attach them to public issues.
 - **No semantic diffing.** zygote reports file-level change. Symbol-level
   analysis belongs to a layer above.
 
@@ -217,48 +267,114 @@ On a 4 vCPU reference node, `go test -race ./...` green.
 | Two 200-file forks, each rewriting one file | **6 new objects**, not 400 |
 | A four-step recorded run, bundled | **~7 KB**, self-contained |
 | `fstest.TestFS` conformance | passes |
-| Direct dependencies | **0** |
-| Source | 3,079 lines of Go |
+| Direct dependencies (root module) | **7** (budget: 15) |
 
 ## Project status
 
 | Package | What | Status |
 |---|---|---|
-| `vfs` | Content-addressed CoW worlds; snapshot, fork, diff, reachability, integrity | ✅ implemented |
-| `journal` | Ordered effect log; record, replay, divergence detection | ✅ implemented |
-| `trace` | Runs, steps, inputs, effects, per-step verification, portable bundles | ✅ implemented |
+| `vfs` | Content-addressed CoW worlds; snapshot, fork, diff, reachability, integrity, GC | ✅ implemented |
+| `journal` | Ordered effect log; record, replay, divergence detection, streaming chunks | ✅ implemented |
+| `trace` | Runs, steps, inputs, effects, per-step verification, portable bundles, signing, encryption, multi-run archives | ✅ implemented |
+| `harness` | Stdio JSON-RPC 2.0 server with per-actor queues so agents in **any language** can be recorded (`clients/python`, `clients/typescript`) | ✅ implemented |
+| `internal/redact` | Secret scanning, path exclusion, policy-driven redaction | ✅ implemented |
+| `cmd/zyg` | CLI: `record`, `replay`, `steps`, `diff`, `fork`, `verify`, `redact`, `inspect`, `gc`, `merge`, `split`, `mcp` | ✅ implemented |
 | `source/localdir` | Adapter for agents that edit a working directory | ✅ implemented |
-| `harness` | Stdio JSON-RPC so agents in **any language** can be recorded | M1 |
-| `redact` | Secret scanning, path exclusion, digest-only retention | M1 |
-| `cmd/zyg` | CLI: `record`, `replay`, `steps`, `diff`, `fork`, `verify` | M1 |
-| `source/*` | Adapters for agentOS, E2B, Daytona, OCI | M2 |
-| `mcp` | MCP server | M2 |
-| `ci` | `zyg verify` corpus runner + GitHub Action | M3 |
-| `spec/v1` | Format specification and conformance suite | M4 |
+| `source/*` | Adapters for agentOS, E2B, Daytona, OCI | ✅ implemented |
+| `mcp` | MCP server (`zyg mcp`) | ✅ implemented |
+| `ci` | `zyg verify --corpus` runner + GitHub Action | ✅ implemented |
+| `spec/v1` | Format specification, JSON schema, and conformance suite | ✅ implemented |
 
-**39 of 78 functional requirements implemented.** Full breakdown in [SRS.md](SRS.md).
+## CLI reference
 
-### Coming in M1
+Build the CLI with `make build` (`bin/zyg`) or `go install github.com/mindfire-test/zygote/cmd/zyg@latest`.
+
+Global flags available on all commands: `--identity-file <path>` (or `ZYG_IDENTITY_FILE`), `-v`/`--verbose` (structured `log/slog` debug logs on `stderr`), and `--version`.
+
+> **Security note:** `--agent` executes via `sh -c` and is **trusted input only**.
+
+### Record & replay
+
+> **Working directory note:** `zyg record` executes `--agent` with its working directory set to `--dir`.
+> If your agent script or binary lives outside `--dir`, pass an absolute path (for example, `python3 "$(pwd)/agents/agent.py"`).
+> `zyg replay` executes `--agent` in your current working directory.
 
 ```bash
-zyg record --agent ./my-agent --dir ./repo -o run.zip
-zyg replay run.zip --agent ./my-agent
-zyg steps  run.zip
-zyg fork   run.zip 2 --into ./branch
-zyg verify --corpus ./recordings --agent ./my-agent
+# Record an agent located outside --dir (use an absolute path for the agent)
+zyg record --dir ./repo --agent "python3 $(pwd)/agents/agent.py" -o run.zip \
+  [--auto-step] [--compress] [--sign --key signing.key] \
+  [--encrypt --recipient <age-pubkey> | --recipients-file <file> | --passphrase]
+
+# Replay a bundle offline (exact match, JSON output, signature verification, what-if substitution)
+zyg replay run.zip --agent "python3 $(pwd)/agents/agent.py" \
+  [--json] [--verify-key signing.pub] [--substitute <seq>=<file>]
+
+# Replay up to step K, then switch to live recording into a new bundle
+zyg replay run.zip --agent "python3 $(pwd)/agents/agent.py" --until 2 --continue-live -o continued.zip \
+  [--policy .zygote/redact.yaml]
 ```
 
-Plus a stdio protocol and thin Python/TypeScript clients, so the agent being
-recorded does not have to be written in Go. That is the highest-priority work in
-the project — see [DESIGN.md](DESIGN.md) for why.
+### Verify a bundle or corpus
+
+```bash
+# Verify a single bundle's cryptographic integrity and detached Ed25519 signature
+zyg verify run.zip [--verify-key signing.pub]
+
+# Replay a corpus directory, single bundle, or merged multi-run archive
+zyg verify --corpus ./recordings --agent ./my-agent \
+  [--verify-key signing.pub] [--approvals <file>] [--approve <rec> --reason "<text>"] \
+  [--json] [--markdown report.md] [--timeout 5m] [-j 8]
+```
+
+> **Approvals matching scope (FR-5.9):** `version: 1` approvals in `.zygote/approvals.yaml` match on `(recording, step, class)`. They do not pin a specific expected/actual world hash, so a subsequent different world-hash divergence at the same `(recording, step, class)` will also be marked approved until the recording is re-baselined or the approval entry is removed.
+
+### Inspect, diff, fork & redact
+
+```bash
+# List steps in a recording
+zyg steps run.zip
+
+# Show file-level changes between two steps
+zyg diff run.zip <stepA> <stepB>
+
+# Materialize a step's world into a local directory
+zyg fork run.zip <step> --into ./branch
+
+# Inspect bundle metadata and/or recorded effect log
+zyg inspect run.zip [--meta] [--effects] [--verify-key signing.pub]
+
+# Post-process and redact an existing bundle
+zyg redact run.zip -o clean.zip [--policy .zygote/redact.yaml] \
+  [--compress] [--sign --key signing.key] [--encrypt ...]
+```
+
+### Garbage collection, multi-run archives & MCP
+
+```bash
+# Garbage-collect unreferenced objects from an on-disk store
+zyg gc --store .zygote/store --keep <root-hash-1>,<root-hash-2> \
+  [--grace-period 5m] [--dry-run]
+
+# Combine bundles into a single deduplicated multi-run corpus archive (and split back)
+zyg merge -o corpus.zip run1.zip run2.zip [--force] [--encrypt ...]
+zyg split corpus.zip -o ./out-dir [--run <name>] [--force] [--encrypt ...]
+
+# Serve agent-facing zygote tools over MCP on stdio
+zyg mcp --root .
+```
+
+Run `zyg <command> --help` for full flag details and exit codes.
 
 ## Documentation
 
 | | |
 |---|---|
-| [SRS.md](SRS.md) | Full requirements specification: object model, interfaces, 78 FRs and 38 NFRs, verification plan, risks |
-| [DESIGN.md](DESIGN.md) | Why this project exists, how it is positioned, and what would kill it |
-| [pkg.go.dev](https://pkg.go.dev/github.com/mindfire/zygote) | API reference |
+| [spec/v1/SPEC.md](spec/v1/SPEC.md) | Format specification (v1): canonical trees, `trace.json` schema, bundle layout, harness protocol, divergence taxonomy, exit codes |
+| [docs/threat-model.md](docs/threat-model.md) | Security threat model and trust boundaries |
+| [docs/concurrency-design.md](docs/concurrency-design.md) | Multi-actor concurrency and deterministic replay scheduler design |
+| [SECURITY.md](SECURITY.md) | Vulnerability reporting policy |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Local setup, hooks, Makefile targets, and contribution guidelines |
+| [pkg.go.dev](https://pkg.go.dev/github.com/mindfire-test/zygote) | Go API reference |
 
 ## Contributing
 
@@ -267,13 +383,12 @@ compete with each other. A recorder that only works with one vendor is a
 feature; one that replays across all of them is a category.
 
 - Sign off commits with [DCO](https://developercertificate.org/)
-  (`git commit -s`). There is no CLA.
+  (`git commit -s`) and use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). There is no CLA.
 - `go test -race ./...` must stay the whole story. A test that needs a bespoke
   harness is a design smell.
 - New dependencies in the core module need written justification in the PR. The
-  budget is 15 direct modules; we are at 0.
+  budget is 15 direct modules; we are at 7.
 
 ## License
 
-[Apache-2.0](LICENSE) for code. The format specification, once published, is
-CC-BY-4.0.
+[Apache-2.0](LICENSE) for code. The format specification is CC-BY-4.0.

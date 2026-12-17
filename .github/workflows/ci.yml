@@ -5,28 +5,196 @@ on:
   pull_request:
     branches: [ main ]
 jobs:
+  commit-lint:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Check Conventional Commits and DCO sign-off
+        run: |
+          tmpfile=$(mktemp)
+          trap 'rm -f "$tmpfile"' EXIT
+          for commit in $(git rev-list --no-merges ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}); do
+            git log -1 --format=%B "$commit" > "$tmpfile"
+            echo "Checking commit $commit..."
+            # These exact legacy commits predate DCO-hook introduction (2026-12-11).
+            # Still enforce Conventional Commits; waive only their absent DCO trailers.
+            case "$commit" in
+              753b4f8b826d4a532f220bf4b76f46b4367b3b8c|7bffbbd3199f74101cf74e4b11ceb96ec6460cd3|542840c67ba993871a600fe4a039e663114c2a42|8f2f5603cfac98f1b940508541f958cb545cdfce)
+                bash scripts/hooks/commit-msg.sh "$tmpfile" --allow-legacy-dco
+                ;;
+              *)
+                bash scripts/hooks/commit-msg.sh "$tmpfile"
+                ;;
+            esac
+          done
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+      - name: Run bundle import benchmark
+        run: make bench
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
         with:
-          go-version: '1.25.14'
-      - name: Install golangci-lint
+          go-version: '1.26.12'
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.9.0
+      - name: Ensure golangci-lint is on PATH
         run: |
-          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
-          echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
-      - name: Run pre-commit hooks
-        uses: pre-commit/action@v3.0.1
-      - name: Cache modules
-        uses: actions/cache@v4
+          if ! command -v golangci-lint >/dev/null 2>&1; then
+            lint_bin=$(find "$HOME" -maxdepth 2 -name golangci-lint -type f 2>/dev/null | head -n 1)
+            if [ -n "$lint_bin" ]; then
+              echo "$(dirname "$lint_bin")" >> "$GITHUB_PATH"
+            fi
+          fi
+      - name: Cache pre-commit environments
+        uses: actions/cache@v5
         with:
-          path: ~/go/pkg/mod
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+      - name: Run pre-commit hooks
+        run: |
+          python3 -m pip install --quiet pre-commit
+          pre-commit run --all-files --show-diff-on-failure --color=always
+      - name: Verify go.mod and go.sum are tidy
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
       - name: Run Makefile Check
         run: make check
-      - name: Run govulncheck
-        uses: golang/govulncheck-action@v1
+      - name: Enforce coverage threshold
+        run: make coverage
+      - name: Run air-gap replay test (NFR-4.5)
+        run: go test -v -race -run TestReplayAirGapZeroNetwork ./cmd/zyg/test
+      - name: Run govulncheck (root + adapters)
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          govulncheck ./...
+          for d in source/agentos source/e2b source/daytona source/oci; do
+            (cd "$d" && govulncheck ./...)
+          done
+  docker-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build and smoke-test non-root Docker image (NFR-5.5)
+        run: |
+          docker build -t zygote:ci .
+          docker run --rm zygote:ci --version
+          docker run --rm zygote:ci --help >/dev/null
+  release-dry-run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
         with:
-          go-version-input: '1.26.8'
-          go-package: ./...
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+      - name: Verify GoReleaser snapshot build
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          version: v2.8.2
+          args: release --snapshot --clean --skip=publish
+  clients:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Test Python client
+        working-directory: clients/python
+        run: python3 -m unittest discover -s tests -v
+      - name: Build and test TypeScript client
+        working-directory: clients/typescript
+        run: |
+          npm ci
+          npm run build
+          npm test
+      - name: Run cross-language client parity tests
+        run: go test -v -race ./clients/test/...
+  cross-os-record:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+      - name: Record bundle on macOS
+        run: |
+          go build -o zyg ./cmd/zyg
+          mkdir -p /tmp/cross-os-work/nested/dir
+          printf 'hello cross-os\n' > /tmp/cross-os-work/input.txt
+          printf '#!/bin/sh\necho ok\n' > /tmp/cross-os-work/nested/dir/run.sh
+          chmod 0755 /tmp/cross-os-work/nested/dir/run.sh
+          cat > /tmp/cross-os-agent.py <<'PY'
+          import base64, json, os, sys
+          def rpc(method, params, req_id):
+              sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}) + "\n")
+              sys.stdout.flush()
+              resp = json.loads(sys.stdin.readline())
+              if resp.get("error"):
+                  raise RuntimeError(resp["error"])
+              return resp["result"]
+          rpc("handshake", {"version": 1}, 1)
+          ans = rpc("effect", {"op": "model", "key": "cross-os", "value": base64.b64encode(b"ok").decode("ascii")}, 2)
+          payload = os.environ.get("CROSS_OS_MUTATE", "generated-on-macos\n").encode("utf-8")
+          rpc("fs.write", {"path": "nested/dir/out.txt", "data": base64.b64encode(payload).decode("ascii"), "mode": 0o644}, 3)
+          rpc("step", {"name": "done"}, 4)
+          PY
+          ./zyg record --dir /tmp/cross-os-work --agent "python3 /tmp/cross-os-agent.py" -o /tmp/cross-os-run.zip
+      - name: Upload macOS bundle artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: macos-recorded-bundle
+          path: |
+            /tmp/cross-os-run.zip
+            /tmp/cross-os-agent.py
+          retention-days: 1
+  cross-os-replay:
+    needs: cross-os-record
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+      - name: Download macOS bundle artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: macos-recorded-bundle
+          path: /tmp/cross-os
+      - name: Replay macOS bundle on Linux ARM64 (SRS §11.5 #2)
+        run: |
+          uname -m
+          go build -o zyg ./cmd/zyg
+          ./zyg verify /tmp/cross-os/cross-os-run.zip
+          OUT=$(./zyg replay /tmp/cross-os/cross-os-run.zip --agent "python3 /tmp/cross-os/cross-os-agent.py" --json)
+          echo "$OUT"
+          python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["status"] == "match", d' "$OUT"
+          # Negative check: mutating agent output must diverge with exit code 1.
+          set +e
+          DIV=$(CROSS_OS_MUTATE="mutated" ./zyg replay /tmp/cross-os/cross-os-run.zip --agent "python3 /tmp/cross-os/cross-os-agent.py" --json)
+          EC=$?
+          set -e
+          echo "$DIV"
+          test "$EC" -eq 1
+          python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["status"] == "diverged", d' "$DIV"

@@ -2,20 +2,41 @@
 package vfs
 
 // Diff compares two world snapshots and returns a list of changes.
-// It performs an O(diff) comparison by skipping subtrees with identical hashes.
+// It performs an O(diff) comparison by skipping subtrees with identical hashes
+// and memoizing repeated (from, to) tree pairs across shared DAG nodes.
 func Diff(s Store, from, to Snapshot) ([]Change, error) {
 	if from.Root == to.Root {
 		return nil, nil
 	}
-	return diffTree(s, "", from.Root, to.Root)
+	memo := make(map[[2]Hash][]Change)
+	return diffTree(s, "", from.Root, to.Root, memo)
 }
 
-func diffTree(s Store, prefix string, fromHash, toHash Hash) ([]Change, error) {
+func prefixChanges(prefix string, rel []Change) []Change {
+	if prefix == "" {
+		out := make([]Change, len(rel))
+		copy(out, rel)
+		return out
+	}
+	out := make([]Change, len(rel))
+	for i, c := range rel {
+		c.Path = prefix + "/" + c.Path
+		out[i] = c
+	}
+	return out
+}
+
+func diffTree(s Store, prefix string, fromHash, toHash Hash, memo map[[2]Hash][]Change) ([]Change, error) {
 	if fromHash == toHash {
 		return nil, nil // hashes match, subtree is identical
 	}
 
-	var changes []Change
+	key := [2]Hash{fromHash, toHash}
+	if cached, ok := memo[key]; ok {
+		return prefixChanges(prefix, cached), nil
+	}
+
+	var relChanges []Change
 
 	fromTree, err := loadTree(s, fromHash)
 	if err != nil {
@@ -26,68 +47,79 @@ func diffTree(s Store, prefix string, fromHash, toHash Hash) ([]Change, error) {
 		return nil, err
 	}
 
-	fromMap := make(map[string]Entry)
-	for _, e := range fromTree {
-		fromMap[e.Name] = e
-	}
-
-	toMap := make(map[string]Entry)
-	for _, e := range toTree {
-		toMap[e.Name] = e
-	}
-
-	// Check for deleted or modified
-	for name, fe := range fromMap {
-		path := name
-		if prefix != "" {
-			path = prefix + "/" + name
-		}
-
-		if te, ok := toMap[name]; ok {
-			// Modified?
-			if fe.Hash != te.Hash {
-				if fe.Kind == KindDir && te.Kind == KindDir {
-					subChanges, err := diffTree(s, path, fe.Hash, te.Hash)
+	// Both trees are canonically sorted by Name; use a two-pointer merge for
+	// deterministic output ordering and zero map allocations.
+	i, j := 0, 0
+	for i < len(fromTree) && j < len(toTree) {
+		fe := fromTree[i]
+		te := toTree[j]
+		switch {
+		case fe.Name < te.Name:
+			delChanges, err := walkAndMark(s, fe.Name, fe, Deleted)
+			if err != nil {
+				return nil, err
+			}
+			relChanges = append(relChanges, delChanges...)
+			i++
+		case fe.Name > te.Name:
+			addChanges, err := walkAndMark(s, te.Name, te, Added)
+			if err != nil {
+				return nil, err
+			}
+			relChanges = append(relChanges, addChanges...)
+			j++
+		default:
+			if fe.Kind != te.Kind {
+				// Directory <-> file transition: emit deletes for old subtree/file and adds for new.
+				delChanges, err := walkAndMark(s, fe.Name, fe, Deleted)
+				if err != nil {
+					return nil, err
+				}
+				addChanges, err := walkAndMark(s, te.Name, te, Added)
+				if err != nil {
+					return nil, err
+				}
+				relChanges = append(relChanges, delChanges...)
+				relChanges = append(relChanges, addChanges...)
+			} else if fe.Hash != te.Hash || fe.Mode != te.Mode {
+				if fe.Kind == KindDir {
+					subChanges, err := diffTree(s, fe.Name, fe.Hash, te.Hash, memo)
 					if err != nil {
 						return nil, err
 					}
-					changes = append(changes, subChanges...)
+					relChanges = append(relChanges, subChanges...)
 				} else {
-					changes = append(changes, Change{
-						Path: path,
+					relChanges = append(relChanges, Change{
+						Path: fe.Name,
 						Kind: Modified,
 						From: fe.Hash,
 						To:   te.Hash,
 					})
 				}
 			}
-		} else {
-			// Deleted
-			delChanges, err := walkAndMark(s, path, fe, Deleted)
-			if err != nil {
-				return nil, err
-			}
-			changes = append(changes, delChanges...)
+			i++
+			j++
 		}
 	}
-
-	// Check for added
-	for name, te := range toMap {
-		path := name
-		if prefix != "" {
-			path = prefix + "/" + name
+	for ; i < len(fromTree); i++ {
+		fe := fromTree[i]
+		delChanges, err := walkAndMark(s, fe.Name, fe, Deleted)
+		if err != nil {
+			return nil, err
 		}
-
-		if _, ok := fromMap[name]; !ok {
-			addChanges, err := walkAndMark(s, path, te, Added)
-			if err != nil {
-				return nil, err
-			}
-			changes = append(changes, addChanges...)
+		relChanges = append(relChanges, delChanges...)
+	}
+	for ; j < len(toTree); j++ {
+		te := toTree[j]
+		addChanges, err := walkAndMark(s, te.Name, te, Added)
+		if err != nil {
+			return nil, err
 		}
+		relChanges = append(relChanges, addChanges...)
 	}
 
-	return changes, nil
+	memo[key] = relChanges
+	return prefixChanges(prefix, relChanges), nil
 }
 
 func walkAndMark(s Store, path string, e Entry, kind ChangeKind) ([]Change, error) {

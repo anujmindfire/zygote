@@ -1,0 +1,92 @@
+name: Release docs Workflow
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'apps/docs/**'
+  workflow_dispatch:
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: "Build Docusaurus Documentation"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+
+      - name: Check for Docusaurus site
+        id: check_docs
+        run: |
+          if [ -f "apps/docs/package.json" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "No apps/docs Docusaurus site found; skipping deployment."
+          fi
+
+      - name: Set up Node.js
+        if: steps.check_docs.outputs.exists == 'true'
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        if: steps.check_docs.outputs.exists == 'true'
+        run: |
+          cd apps/docs
+          npm ci
+
+      - name: Build Docusaurus
+        if: steps.check_docs.outputs.exists == 'true'
+        run: |
+          cd apps/docs
+          npm run build
+
+      - name: Set Git user
+        if: steps.check_docs.outputs.exists == 'true'
+        run: |
+          git config --local user.email "github-actions@github.com"
+          git config --local user.name "GitHub Actions"
+
+      - name: Deploy to gh-pages branch
+        if: steps.check_docs.outputs.exists == 'true'
+        run: |
+          # Store the build artifacts
+          rm -rf /tmp/docusaurus-build
+          mkdir -p /tmp/docusaurus-build
+          cp -r apps/docs/build/* /tmp/docusaurus-build/
+
+          # Cleanly switch to gh-pages branch, creating orphan if it doesn't exist
+          if git ls-remote --exit-code --heads origin gh-pages; then
+            git fetch origin gh-pages:refs/remotes/origin/gh-pages
+            git checkout -B gh-pages origin/gh-pages
+          else
+            git checkout --orphan gh-pages
+          fi
+
+          # Clear tracking directory safely
+          git rm -rf . >/dev/null 2>&1 || true
+          rm -rf *
+
+          # Copy the build artifacts
+          cp -r /tmp/docusaurus-build/* .
+
+          # Stage changes before checking for actual diffs to avoid empty-commit failure
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(docs): update documentation build"
+            git push origin gh-pages
+            echo "Documentation deployed to gh-pages"
+          else
+            echo "No changes to commit"
+          fi

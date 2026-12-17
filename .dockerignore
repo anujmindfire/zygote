@@ -1,0 +1,16 @@
+.git
+.env
+.env.*
+bin/
+dist/
+coverage.*
+*.out
+*.test
+go.work
+go.work.sum
+clients/typescript/node_modules/
+clients/typescript/dist/
+clients/typescript/dist-test/
+clients/python/**/__pycache__/
+clients/python/.pytest_cache/
+clients/python/dist/
