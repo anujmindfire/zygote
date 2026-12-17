@@ -84,6 +84,8 @@ If an approval entry no longer applies — the recording is missing from the cor
 
 ## GitHub Actions CI Integration
 
+The workflow below assumes your repository contains recorded bundles under `./recordings` and an agent script at `agents/agent.py` (see [Examples](/docs/examples) for a complete runnable setup):
+
 ```yaml
 name: zyg verify
 on: pull_request
@@ -108,7 +110,7 @@ jobs:
           curl -fsSLO "${BASE}/checksums.txt"
           grep "zygote_Linux_x86_64.tar.gz" checksums.txt | sha256sum -c -
           tar -xzf zygote_Linux_x86_64.tar.gz zyg
-          install -m 0755 zyg /usr/local/bin/zyg
+          sudo install -m 0755 zyg /usr/local/bin/zyg
           zyg --version
       - name: Replay corpus
         run: |
