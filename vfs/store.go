@@ -31,19 +31,43 @@ func NewMemStore() *MemStore {
 	}
 }
 
+type blake3State struct {
+	h   *blake3.Hasher
+	sum [32]byte
+}
+
 var blake3Pool = sync.Pool{
 	New: func() any {
-		return blake3.New(32, nil)
+		return &blake3State{h: blake3.New(32, nil)}
 	},
 }
 
+// sumBLAKE3 computes the BLAKE3-256 digest of b while avoiding goroutine-spawning
+// and eigentree heap allocations for small-to-medium payloads (such as Merkle tree nodes).
 func sumBLAKE3(b []byte) Hash {
-	h := blake3Pool.Get().(*blake3.Hasher)
-	h.Reset()
-	_, _ = h.Write(b)
-	var out Hash
-	h.Sum(out[:0])
-	blake3Pool.Put(h)
+	const (
+		blake3ChunkSize       = 1024
+		parallelHashThreshold = 64 * 1024
+	)
+	if len(b) <= blake3ChunkSize {
+		return Hash(blake3.Sum256(b))
+	}
+	st := blake3Pool.Get().(*blake3State)
+	st.h.Reset()
+	if len(b) <= parallelHashThreshold {
+		for off := 0; off < len(b); off += blake3ChunkSize {
+			end := off + blake3ChunkSize
+			if end > len(b) {
+				end = len(b)
+			}
+			_, _ = st.h.Write(b[off:end])
+		}
+	} else {
+		_, _ = st.h.Write(b)
+	}
+	st.h.Sum(st.sum[:0])
+	out := Hash(st.sum)
+	blake3Pool.Put(st)
 	return out
 }
 

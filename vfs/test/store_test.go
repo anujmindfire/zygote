@@ -100,3 +100,21 @@ func TestCompressedDiskStore(t *testing.T) {
 		t.Fatalf("vfs.Verify failed on compressed world snapshot: %v", err)
 	}
 }
+
+func TestMemStore_BLAKE3BoundaryEquivalence(t *testing.T) {
+	store := vfs.NewMemStore()
+	for _, size := range []int{0, 1, 64, 1023, 1024, 1025, 2048, 5000, 65535, 65536, 65537, 100000} {
+		data := make([]byte, size)
+		for i := range data {
+			data[i] = byte((i*31 + 7) & 0xff)
+		}
+		got, err := store.Put(data)
+		if err != nil {
+			t.Fatalf("Put(size=%d): %v", size, err)
+		}
+		want := vfs.Hash(blake3.Sum256(data))
+		if got != want {
+			t.Fatalf("Put(size=%d) hash = %x, want %x", size, got, want)
+		}
+	}
+}

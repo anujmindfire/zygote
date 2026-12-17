@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"path"
 	"strings"
 	"time"
 )
@@ -153,16 +152,22 @@ func (w *World) WriteFileChunked(p string, data []byte, mode uint32, cfg CDCConf
 }
 
 func (w *World) putFileEntry(p string, blobHash Hash, mode uint32, size int64) error {
+	slash := strings.LastIndexByte(p, '/')
+	name := p
+	dirPath := ""
+	if slash >= 0 {
+		dirPath = p[:slash]
+		name = p[slash+1:]
+	}
 	entry := Entry{
-		Name: path.Base(p),
+		Name: name,
 		Kind: KindFile,
 		Hash: blobHash,
 		Mode: mode,
 		Size: size,
 	}
 
-	parts := strings.Split(p, "/")
-	newRoot, err := w.putEntry(w.root, parts[:len(parts)-1], entry)
+	newRoot, err := w.putEntry(w.root, dirPath, entry)
 	if err != nil {
 		return err
 	}
@@ -229,21 +234,31 @@ func patchEncodedEntry(raw []byte, valOffset int, entry Entry) []byte {
 	return updated
 }
 
-func (w *World) putEntry(dirHash Hash, dirs []string, entry Entry) (Hash, error) {
+func (w *World) putEntry(dirHash Hash, dirPath string, entry Entry) (Hash, error) {
+	var nextDir, restDir string
+	if dirPath != "" {
+		if slash := strings.IndexByte(dirPath, '/'); slash >= 0 {
+			nextDir = dirPath[:slash]
+			restDir = dirPath[slash+1:]
+		} else {
+			nextDir = dirPath
+		}
+	}
+
 	// Zero-decode fast path when updating an existing entry along the path (NFR-1.3).
 	if dirHash != EmptyTreeHash {
 		if raw, ok := getStoreBytes(w.store, dirHash); ok {
-			if len(dirs) == 0 {
+			if nextDir == "" {
 				if valOff := findEncodedEntry(raw, entry.Name); valOff >= 0 {
 					return putOwnedBytes(w.store, patchEncodedEntry(raw, valOff, entry))
 				}
-			} else if valOff := findEncodedEntry(raw, dirs[0]); valOff >= 0 {
+			} else if valOff := findEncodedEntry(raw, nextDir); valOff >= 0 {
 				if Kind(raw[valOff]) != KindDir {
 					return dirHash, ErrNotDir
 				}
 				var childHash Hash
 				copy(childHash[:], raw[valOff+13:valOff+45])
-				newNextHash, err := w.putEntry(childHash, dirs[1:], entry)
+				newNextHash, err := w.putEntry(childHash, restDir, entry)
 				if err != nil {
 					return dirHash, err
 				}
@@ -251,7 +266,7 @@ func (w *World) putEntry(dirHash Hash, dirs []string, entry Entry) (Hash, error)
 					return dirHash, nil
 				}
 				dirEntry := Entry{
-					Name: dirs[0],
+					Name: nextDir,
 					Kind: KindDir,
 					Hash: newNextHash,
 					Mode: 0o755,
@@ -267,7 +282,7 @@ func (w *World) putEntry(dirHash Hash, dirs []string, entry Entry) (Hash, error)
 		return dirHash, err
 	}
 
-	if len(dirs) == 0 {
+	if nextDir == "" {
 		// Replace or add entry
 		idx := -1
 		for i, e := range t {
@@ -284,7 +299,6 @@ func (w *World) putEntry(dirHash Hash, dirs []string, entry Entry) (Hash, error)
 		return w.saveTree(t)
 	}
 
-	nextDir := dirs[0]
 	nextHash := EmptyTreeHash
 	idx := -1
 	for i, e := range t {
@@ -298,7 +312,7 @@ func (w *World) putEntry(dirHash Hash, dirs []string, entry Entry) (Hash, error)
 		}
 	}
 
-	newNextHash, err := w.putEntry(nextHash, dirs[1:], entry)
+	newNextHash, err := w.putEntry(nextHash, restDir, entry)
 	if err != nil {
 		return dirHash, err
 	}
