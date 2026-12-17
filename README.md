@@ -7,7 +7,7 @@ Record any agent run, replay it exactly, fork it at the step where it went wrong
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/mindfire-test/zygote.svg)](https://pkg.go.dev/github.com/mindfire-test/zygote)
 [![Go Report Card](https://goreportcard.com/badge/github.com/mindfire-test/zygote)](https://goreportcard.com/report/github.com/mindfire-test/zygote)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Go 1.26.10+](https://img.shields.io/badge/go-1.26.10%2B-00ADD8.svg)
 
 </div>
@@ -391,4 +391,4 @@ feature; one that replays across all of them is a category.
 
 ## License
 
-[Apache-2.0](LICENSE) for code. The format specification is CC-BY-4.0.
+[MIT](LICENSE) for code. The format specification is CC-BY-4.0.

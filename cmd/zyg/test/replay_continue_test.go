@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -311,5 +312,101 @@ rpc '{"jsonrpc":"2.0","id":2,"method":"fs.delete_everything","params":{}}'
 	var badJSON map[string]any
 	if err := json.Unmarshal([]byte(badRes.stdout), &badJSON); err != nil || badJSON["status"] != "error" {
 		t.Fatalf("expected structured error JSON for unsupported RPC, got: %q (err=%v)", badRes.stdout, err)
+	}
+}
+
+func TestReplayContinueLiveRejectsInputAliases(t *testing.T) {
+	requireShell(t)
+
+	workDir := t.TempDir()
+	origAbs := filepath.Join(workDir, "orig.zip")
+	recorded := recordFake(t, nil, fakeAgent(t, "effect|model|k1|"+b64Ok, "step|plan", "effect|model|k2|"+b64Ok, "step|act"))
+	raw, err := os.ReadFile(recorded) //nolint:gosec
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(origAbs, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origSum := sha256.Sum256(raw)
+
+	// Distinct live agent so if overwrite were allowed, the bundle bytes would change.
+	liveAgent := fakeAgent(t, "effect|model|k1|"+b64Ok, "step|plan", "effect|model|k3|"+b64Ok, "step|branched")
+
+	// Prepare alias paths.
+	subDir := filepath.Join(workDir, "sub")
+	if err := os.MkdirAll(subDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	dotDotAlias := filepath.Join(subDir, "..", "orig.zip")
+
+	symlinkAlias := filepath.Join(workDir, "link-orig.zip")
+	hasSymlink := os.Symlink(origAbs, symlinkAlias) == nil
+
+	linkDir := filepath.Join(t.TempDir(), "linked-dir")
+	hasDirSymlink := os.Symlink(workDir, linkDir) == nil
+	dirSymlinkAlias := filepath.Join(linkDir, "orig.zip")
+
+	hardlinkAlias := filepath.Join(workDir, "hardlink-orig.zip")
+	hasHardlink := os.Link(origAbs, hardlinkAlias) == nil
+
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(workDir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	cases := []struct {
+		name string
+		in   string
+		out  string
+		skip bool
+	}{
+		{name: "relative_in_absolute_out", in: "orig.zip", out: origAbs},
+		{name: "absolute_in_relative_out", in: origAbs, out: "./orig.zip"},
+		{name: "dotdot_alias", in: "orig.zip", out: dotDotAlias},
+		{name: "symlink_file_alias", in: "orig.zip", out: symlinkAlias, skip: !hasSymlink},
+		{name: "symlink_dir_alias", in: "orig.zip", out: dirSymlinkAlias, skip: !hasDirSymlink},
+		{name: "hardlink_alias", in: "orig.zip", out: hardlinkAlias, skip: !hasHardlink},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.skip {
+				t.Skip("filesystem link unsupported")
+			}
+			res := runZygSplit(t, nil, "replay", tc.in, "--agent", liveAgent, "--until", "1", "--continue-live", "-o", tc.out, "--json")
+			if res.code != 3 {
+				t.Fatalf("alias %s: exit %d, want 3\nstdout: %s\nstderr: %s", tc.name, res.code, res.stdout, res.stderr)
+			}
+			var payload map[string]any
+			if err := json.Unmarshal([]byte(res.stdout), &payload); err != nil || payload["status"] != "error" {
+				t.Fatalf("alias %s: expected structured error JSON, got %q (err=%v)", tc.name, res.stdout, err)
+			}
+			after, err := os.ReadFile(origAbs) //nolint:gosec
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sha256.Sum256(after) != origSum {
+				t.Fatalf("alias %s: original input bundle checksum was modified", tc.name)
+			}
+		})
+	}
+
+	// Valid distinct output path still succeeds and leaves original untouched.
+	distinctOut := filepath.Join(workDir, "continued.zip")
+	okRes := runZygSplit(t, nil, "replay", "orig.zip", "--agent", liveAgent, "--until", "1", "--continue-live", "-o", distinctOut, "--json")
+	if okRes.code != 0 {
+		t.Fatalf("distinct output: exit %d, want 0\nstdout: %s\nstderr: %s", okRes.code, okRes.stdout, okRes.stderr)
+	}
+	after, err := os.ReadFile(origAbs) //nolint:gosec
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sha256.Sum256(after) != origSum {
+		t.Fatal("distinct output modified original bundle checksum")
 	}
 }

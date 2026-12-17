@@ -35,7 +35,11 @@ func runReplayContinueLive(app *cliApp, opts replayOptions, bundlePath string, e
 	if opts.out == "" {
 		return fail(3, "--continue-live requires -o/--out <new.zip>")
 	}
-	if filepath.Clean(opts.out) == filepath.Clean(bundlePath) {
+	same, err := sameBundleTarget(bundlePath, opts.out)
+	if err != nil {
+		return fail(3, fmt.Sprintf("validating output bundle path: %v", err))
+	}
+	if same {
 		return fail(3, "output bundle path must differ from input bundle path (original bundle is never modified)")
 	}
 
@@ -124,8 +128,8 @@ func runReplayContinueLive(app *cliApp, opts replayOptions, bundlePath string, e
 		return fail(3, fmt.Sprintf("redaction failed (fail-closed): %v", err))
 	}
 
-	if err := trace.ExportFile(opts.out, cleanBundle.Store, cleanBundle.Recording, exportOpts...); err != nil {
-		return fail(3, fmt.Sprintf("exporting continued bundle: %v", err))
+	if err := exportContinueBundleSafely(bundlePath, opts.out, cleanBundle.Store, cleanBundle.Recording, exportOpts...); err != nil {
+		return fail(3, err.Error())
 	}
 
 	if opts.json {
@@ -140,4 +144,86 @@ func runReplayContinueLive(app *cliApp, opts replayOptions, bundlePath string, e
 		app.printf("Continued live from step %d and wrote %d steps to %s\n", opts.until, len(cleanBundle.Recording.Steps), opts.out)
 	}
 	return 0
+}
+
+// exportContinueBundleSafely exports to a unique temporary file in the target directory,
+// re-checks that outputPath does not alias inputPath, and atomically renames it into place.
+// Using temp-file + rename prevents in-place truncation of the input inode even if a
+// symlink or hard link to inputPath appears at outputPath concurrently.
+func exportContinueBundleSafely(inputPath, outputPath string, store vfs.Store, rec trace.Recording, exportOpts ...trace.ExportOption) error {
+	outDir := filepath.Dir(outputPath)
+	tmpFile, err := os.CreateTemp(outDir, ".zyg-continue-*.zip")
+	if err != nil {
+		return fmt.Errorf("creating temporary output bundle: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("preparing temporary output bundle: %w", err)
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := trace.ExportFile(tmpPath, store, rec, exportOpts...); err != nil {
+		return fmt.Errorf("exporting continued bundle: %w", err)
+	}
+
+	same, err := sameBundleTarget(inputPath, outputPath)
+	if err != nil {
+		return fmt.Errorf("validating output bundle path: %w", err)
+	}
+	if same {
+		return fmt.Errorf("output bundle path must differ from input bundle path (original bundle is never modified)")
+	}
+
+	if err := os.Rename(tmpPath, outputPath); err != nil {
+		return fmt.Errorf("moving continued bundle into place: %w", err)
+	}
+	cleanup = false
+	return nil
+}
+
+// sameBundleTarget reports whether outputPath aliases inputPath via relative/absolute
+// representations, path normalization, symlinks, symlinked parent directories, or hard links.
+func sameBundleTarget(inputPath, outputPath string) (bool, error) {
+	if filepath.Clean(outputPath) == filepath.Clean(inputPath) {
+		return true, nil
+	}
+	absIn, err := filepath.Abs(inputPath)
+	if err != nil {
+		return false, err
+	}
+	absOut, err := filepath.Abs(outputPath)
+	if err != nil {
+		return false, err
+	}
+	if absIn == absOut {
+		return true, nil
+	}
+
+	inInfo, inStatErr := os.Stat(absIn)
+	outInfo, outStatErr := os.Stat(absOut)
+	if inStatErr == nil && outStatErr == nil && os.SameFile(inInfo, outInfo) {
+		return true, nil
+	}
+
+	if resolvePathBestEffort(absIn) == resolvePathBestEffort(absOut) {
+		return true, nil
+	}
+	return false, nil
+}
+
+func resolvePathBestEffort(absPath string) string {
+	if resolved, err := filepath.EvalSymlinks(absPath); err == nil {
+		return filepath.Clean(resolved)
+	}
+	dir := filepath.Dir(absPath)
+	if resolvedDir, err := filepath.EvalSymlinks(dir); err == nil {
+		return filepath.Join(resolvedDir, filepath.Base(absPath))
+	}
+	return filepath.Clean(absPath)
 }
