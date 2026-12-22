@@ -203,8 +203,7 @@ func TestConformance_Recordings(t *testing.T) {
 			} else {
 				if divergenceErr == nil {
 					t.Fatalf("expected divergence with class %s, but run matched", fix.ExpectedClass)
-				}
-				if string(divergenceErr.Class) != fix.ExpectedClass {
+				} else if string(divergenceErr.Class) != fix.ExpectedClass {
 					t.Errorf("divergence class mismatch: got %s, want %s", divergenceErr.Class, fix.ExpectedClass)
 				}
 			}
