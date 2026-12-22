@@ -3,11 +3,14 @@ package daytona
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	sdk "github.com/daytona/clients/sdk-go/pkg/daytona"
 	"github.com/daytona/clients/sdk-go/pkg/types"
@@ -15,6 +18,8 @@ import (
 	"github.com/mindfire-test/zygote/source"
 	"github.com/mindfire-test/zygote/vfs"
 )
+
+const defaultOpTimeout = 5 * time.Minute
 
 // ErrPathEscape indicates traversal.
 var ErrPathEscape = source.ErrPathEscape
@@ -56,22 +61,67 @@ type Adapter struct {
 	ExcludeGlobs  []string
 	ExcludedPaths []string
 
-	fs FileSystem
+	fs     FileSystem
+	apiKey string
+}
+
+func withDefaultTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, defaultOpTimeout)
+}
+
+func scrubSecret(s, secret string) string {
+	if secret == "" {
+		return s
+	}
+	return strings.ReplaceAll(s, secret, "[REDACTED]")
+}
+
+func (a *Adapter) redactErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrPathEscape) {
+		return err
+	}
+	msg := scrubSecret(err.Error(), a.apiKey)
+	if envKey := os.Getenv("DAYTONA_API_KEY"); envKey != "" && envKey != a.apiKey {
+		msg = scrubSecret(msg, envKey)
+	}
+	if msg == err.Error() {
+		return err
+	}
+	return errors.New(msg)
+}
+
+func validateEntryName(name string) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
+		return ErrPathEscape
+	}
+	return nil
 }
 
 // New creates an adapter for a sandbox using DAYTONA_API_KEY and DAYTONA_API_URL.
 func New(ctx context.Context, sandboxIDOrName, root string) (*Adapter, error) {
+	ctx, cancel := withDefaultTimeout(ctx)
+	defer cancel()
+
+	apiKey := os.Getenv("DAYTONA_API_KEY")
 	client, err := sdk.NewClient()
 	if err != nil {
-		return nil, fmt.Errorf("daytona client: %w", err)
+		return nil, fmt.Errorf("daytona client: %s", scrubSecret(err.Error(), apiKey))
 	}
 
 	sandbox, err := client.Get(ctx, sandboxIDOrName)
 	if err != nil {
-		return nil, fmt.Errorf("daytona sandbox %q: %w", sandboxIDOrName, err)
+		return nil, fmt.Errorf("daytona sandbox %q: %s", sandboxIDOrName, scrubSecret(err.Error(), apiKey))
 	}
 
-	return NewWithFileSystem(sdkFileSystem{fs: sandbox.FileSystem}, root), nil
+	a := NewWithFileSystem(sdkFileSystem{fs: sandbox.FileSystem}, root)
+	a.apiKey = apiKey
+	return a, nil
 }
 
 // NewWithFileSystem creates an adapter over the given filesystem.
@@ -81,6 +131,7 @@ func NewWithFileSystem(fsys FileSystem, root string) *Adapter {
 		MaxFileSize:  10 * 1024 * 1024,
 		ExcludeGlobs: []string{".git", "node_modules", "__pycache__", "build", "dist"},
 		fs:           fsys,
+		apiKey:       os.Getenv("DAYTONA_API_KEY"),
 	}
 }
 
@@ -111,18 +162,20 @@ func (a *Adapter) Fidelity() source.Fidelity {
 
 // Load loads a world from the sandbox.
 func (a *Adapter) Load(ctx context.Context, w *vfs.World) error {
+	ctx, cancel := withDefaultTimeout(ctx)
+	defer cancel()
 	a.ExcludedPaths = nil
-	return a.walk(ctx, a.Root, w)
+	return a.walk(ctx, a.Root, "", w)
 }
 
-func (a *Adapter) walk(ctx context.Context, dir string, w *vfs.World) error {
+func (a *Adapter) walk(ctx context.Context, dir, relDir string, w *vfs.World) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
 	entries, err := a.fs.ListFiles(ctx, dir)
 	if err != nil {
-		return fmt.Errorf("list %s: %w", dir, err)
+		return fmt.Errorf("list %s: %w", dir, a.redactErr(err))
 	}
 
 	for _, e := range entries {
@@ -130,14 +183,22 @@ func (a *Adapter) walk(ctx context.Context, dir string, w *vfs.World) error {
 			return err
 		}
 
+		if err := validateEntryName(e.Name); err != nil {
+			return fmt.Errorf("daytona: invalid entry %q: %w", e.Name, err)
+		}
+
 		if a.shouldExclude(e.Name) {
 			continue
 		}
 
-		full := path.Join(dir, e.Name)
+		childRel := path.Join(relDir, e.Name)
+		full, err := a.target(childRel)
+		if err != nil {
+			return fmt.Errorf("daytona: path %q escapes root: %w", childRel, err)
+		}
 
 		if e.IsDirectory {
-			if err := a.walk(ctx, full, w); err != nil {
+			if err := a.walk(ctx, full, childRel, w); err != nil {
 				return err
 			}
 			continue
@@ -150,7 +211,7 @@ func (a *Adapter) walk(ctx context.Context, dir string, w *vfs.World) error {
 
 		data, err := a.fs.DownloadFile(ctx, full)
 		if err != nil {
-			return fmt.Errorf("download %s: %w", full, err)
+			return fmt.Errorf("download %s: %w", full, a.redactErr(err))
 		}
 
 		if int64(len(data)) > a.MaxFileSize {
@@ -158,8 +219,7 @@ func (a *Adapter) walk(ctx context.Context, dir string, w *vfs.World) error {
 			continue
 		}
 
-		rel := strings.TrimPrefix(strings.TrimPrefix(full, a.Root), "/")
-		if err := w.WriteFile(rel, data, parseMode(e.Mode)); err != nil {
+		if err := w.WriteFile(childRel, data, parseMode(e.Mode)); err != nil {
 			return err
 		}
 	}
@@ -189,6 +249,8 @@ func (a *Adapter) target(rel string) (string, error) {
 
 // Apply writes a world into the sandbox.
 func (a *Adapter) Apply(ctx context.Context, w *vfs.World) error {
+	ctx, cancel := withDefaultTimeout(ctx)
+	defer cancel()
 	created := map[string]bool{}
 
 	return fs.WalkDir(w, ".", func(p string, d fs.DirEntry, err error) error {
@@ -219,7 +281,7 @@ func (a *Adapter) Apply(ctx context.Context, w *vfs.World) error {
 		}
 
 		if err := a.fs.UploadFile(ctx, data, target); err != nil {
-			return fmt.Errorf("upload %s: %w", target, err)
+			return fmt.Errorf("upload %s: %w", target, a.redactErr(err))
 		}
 		return nil
 	})
@@ -237,7 +299,7 @@ func (a *Adapter) ensureDir(ctx context.Context, dir string, created map[string]
 	}
 
 	if err := a.fs.CreateFolder(ctx, dir); err != nil {
-		return fmt.Errorf("create folder %s: %w", dir, err)
+		return fmt.Errorf("create folder %s: %w", dir, a.redactErr(err))
 	}
 	created[dir] = true
 	return nil

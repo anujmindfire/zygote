@@ -2,10 +2,10 @@
 package vfs
 
 import (
+	"encoding/binary"
 	"errors"
 	"io"
 	"io/fs"
-	"path"
 	"strings"
 	"time"
 )
@@ -45,15 +45,60 @@ func (w *World) Snapshot() Snapshot {
 	return Snapshot{Root: w.root}
 }
 
+// Store returns the content-addressed store backing this world.
+func (w *World) Store() Store {
+	return w.store
+}
+
+// ApplyBatch inserts or overwrites a batch of files into the world in a single
+// bottom-up Merkle tree pass without retaining intermediate tree objects (SRS NFR-2.1).
+func (w *World) ApplyBatch(files []FileSpec) error {
+	if len(files) == 0 {
+		return nil
+	}
+	if w.root == EmptyTreeHash {
+		snap, err := BuildSnapshot(w.store, files)
+		if err != nil {
+			return err
+		}
+		w.root = snap.Root
+		return nil
+	}
+	root, err := hydrateBatchNode(w.store, w.root)
+	if err != nil {
+		return err
+	}
+	if err := applyBatchToNode(root, files); err != nil {
+		return err
+	}
+	h, err := flushBatchNode(w.store, root)
+	if err != nil {
+		return err
+	}
+	w.root = h
+	return nil
+}
+
 // isValidPath checks for strict path rules: no absolute paths, no ., no .., no empty components.
 func isValidPath(p string) bool {
-	if !fs.ValidPath(p) {
+	if p == "" || p[0] == '/' || p[len(p)-1] == '/' || !fs.ValidPath(p) {
 		return false
 	}
-	if p == "" || p[0] == '/' {
-		return false
+	for i := 0; i < len(p); i++ {
+		if p[i] == '\\' || p[i] == '\x00' {
+			return false
+		}
 	}
-	for _, part := range strings.Split(p, "/") {
+	for start := 0; start < len(p); {
+		end := strings.IndexByte(p[start:], '/')
+		var part string
+		if end < 0 {
+			part = p[start:]
+			start = len(p)
+		} else {
+			part = p[start : start+end]
+			start += end + 1
+		}
 		if part == "" || part == "." || part == ".." {
 			return false
 		}
@@ -107,16 +152,22 @@ func (w *World) WriteFileChunked(p string, data []byte, mode uint32, cfg CDCConf
 }
 
 func (w *World) putFileEntry(p string, blobHash Hash, mode uint32, size int64) error {
+	slash := strings.LastIndexByte(p, '/')
+	name := p
+	dirPath := ""
+	if slash >= 0 {
+		dirPath = p[:slash]
+		name = p[slash+1:]
+	}
 	entry := Entry{
-		Name: path.Base(p),
+		Name: name,
 		Kind: KindFile,
 		Hash: blobHash,
 		Mode: mode,
 		Size: size,
 	}
 
-	parts := strings.Split(p, "/")
-	newRoot, err := w.putEntry(w.root, parts[:len(parts)-1], entry)
+	newRoot, err := w.putEntry(w.root, dirPath, entry)
 	if err != nil {
 		return err
 	}
@@ -124,13 +175,114 @@ func (w *World) putFileEntry(p string, blobHash Hash, mode uint32, size int64) e
 	return nil
 }
 
-func (w *World) putEntry(dirHash Hash, dirs []string, entry Entry) (Hash, error) {
+type readOnlyGetter interface {
+	getReadOnly(h Hash) ([]byte, bool)
+}
+
+type ownedPutter interface {
+	putOwned(b []byte) Hash
+}
+
+func getStoreBytes(s Store, h Hash) ([]byte, bool) {
+	if ro, ok := s.(readOnlyGetter); ok {
+		return ro.getReadOnly(h)
+	}
+	return s.Get(h)
+}
+
+func putOwnedBytes(s Store, b []byte) (Hash, error) {
+	if op, ok := s.(ownedPutter); ok {
+		return op.putOwned(b), nil
+	}
+	return s.Put(b)
+}
+
+// findEncodedEntry locates targetName in a canonically encoded tree without allocating.
+// Returns the byte offset of the entry's kind field, or -1 if not found or malformed.
+func findEncodedEntry(b []byte, targetName string) int {
+	if len(b) < 4 {
+		return -1
+	}
+	count := binary.BigEndian.Uint32(b[0:4])
+	offset := 4
+	for i := uint32(0); i < count; i++ {
+		if offset+2 > len(b) {
+			return -1
+		}
+		nameLen := int(binary.BigEndian.Uint16(b[offset : offset+2]))
+		offset += 2
+		if offset+nameLen+45 > len(b) {
+			return -1
+		}
+		nameBytes := b[offset : offset+nameLen]
+		valOffset := offset + nameLen
+		offset = valOffset + 45
+		if len(nameBytes) == len(targetName) && string(nameBytes) == targetName {
+			return valOffset
+		}
+	}
+	return -1
+}
+
+func patchEncodedEntry(raw []byte, valOffset int, entry Entry) []byte {
+	updated := make([]byte, len(raw))
+	copy(updated, raw)
+	updated[valOffset] = byte(entry.Kind)
+	binary.BigEndian.PutUint32(updated[valOffset+1:valOffset+5], entry.Mode)
+	binary.BigEndian.PutUint64(updated[valOffset+5:valOffset+13], uint64(entry.Size)) //nolint:gosec // non-negative file size
+	copy(updated[valOffset+13:valOffset+45], entry.Hash[:])
+	return updated
+}
+
+func (w *World) putEntry(dirHash Hash, dirPath string, entry Entry) (Hash, error) {
+	var nextDir, restDir string
+	if dirPath != "" {
+		if slash := strings.IndexByte(dirPath, '/'); slash >= 0 {
+			nextDir = dirPath[:slash]
+			restDir = dirPath[slash+1:]
+		} else {
+			nextDir = dirPath
+		}
+	}
+
+	// Zero-decode fast path when updating an existing entry along the path (NFR-1.3).
+	if dirHash != EmptyTreeHash {
+		if raw, ok := getStoreBytes(w.store, dirHash); ok {
+			if nextDir == "" {
+				if valOff := findEncodedEntry(raw, entry.Name); valOff >= 0 {
+					return putOwnedBytes(w.store, patchEncodedEntry(raw, valOff, entry))
+				}
+			} else if valOff := findEncodedEntry(raw, nextDir); valOff >= 0 {
+				if Kind(raw[valOff]) != KindDir {
+					return dirHash, ErrNotDir
+				}
+				var childHash Hash
+				copy(childHash[:], raw[valOff+13:valOff+45])
+				newNextHash, err := w.putEntry(childHash, restDir, entry)
+				if err != nil {
+					return dirHash, err
+				}
+				if newNextHash == childHash {
+					return dirHash, nil
+				}
+				dirEntry := Entry{
+					Name: nextDir,
+					Kind: KindDir,
+					Hash: newNextHash,
+					Mode: 0o755,
+					Size: 0,
+				}
+				return putOwnedBytes(w.store, patchEncodedEntry(raw, valOff, dirEntry))
+			}
+		}
+	}
+
 	t, err := w.loadTree(dirHash)
 	if err != nil {
 		return dirHash, err
 	}
 
-	if len(dirs) == 0 {
+	if nextDir == "" {
 		// Replace or add entry
 		idx := -1
 		for i, e := range t {
@@ -147,7 +299,6 @@ func (w *World) putEntry(dirHash Hash, dirs []string, entry Entry) (Hash, error)
 		return w.saveTree(t)
 	}
 
-	nextDir := dirs[0]
 	nextHash := EmptyTreeHash
 	idx := -1
 	for i, e := range t {
@@ -161,7 +312,7 @@ func (w *World) putEntry(dirHash Hash, dirs []string, entry Entry) (Hash, error)
 		}
 	}
 
-	newNextHash, err := w.putEntry(nextHash, dirs[1:], entry)
+	newNextHash, err := w.putEntry(nextHash, restDir, entry)
 	if err != nil {
 		return dirHash, err
 	}
@@ -297,9 +448,9 @@ func (w *World) Open(name string) (fs.File, error) {
 	if entry.Kind == KindDir {
 		return &dirFile{w: w, entry: entry, path: name}, nil
 	}
-	b, ok := w.store.Get(entry.Hash)
-	if !ok {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: ErrNotFound}
+	b, err := ReadChunked(w.store, entry.Hash)
+	if err != nil {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
 	}
 	return &regFile{entry: entry, data: b, path: name}, nil
 }

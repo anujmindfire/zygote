@@ -8,7 +8,8 @@ import (
 
 // ReplayHandler bridges the JSON-RPC interface to a trace.RunReplayer.
 type ReplayHandler struct {
-	r *trace.RunReplayer
+	r               *trace.RunReplayer
+	materialiseRoot string
 }
 
 // NewReplayHandler creates a new handler for replaying.
@@ -16,9 +17,14 @@ func NewReplayHandler(r *trace.RunReplayer) *ReplayHandler {
 	return &ReplayHandler{r: r}
 }
 
-// Handshake validates version.
-func (h *ReplayHandler) Handshake(_ int) (int, error) {
-	return 1, nil // we support v1
+// SetMaterialiseRoot confines materialise RPC targets to root (NFR-4.1).
+func (h *ReplayHandler) SetMaterialiseRoot(root string) {
+	h.materialiseRoot = root
+}
+
+// Handshake validates the negotiated protocol version (FR-6.5).
+func (h *ReplayHandler) Handshake(version int) (int, error) {
+	return negotiateProtocolVersion(version)
 }
 
 // Effect fetches the recorded effect, ignoring the requested value.

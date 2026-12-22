@@ -78,9 +78,16 @@ func runRecord(app *cliApp, opts recordOptions) int {
 		return 3
 	}
 
-	srv := harness.NewServer(stdoutPipe, stdinPipe, harness.NewRecordHandler(r))
+	recHandler := harness.NewRecordHandler(r)
+	recHandler.SetMaterialiseRoot(opts.dir)
+	srv := harness.NewServer(stdoutPipe, stdinPipe, recHandler)
+	srv.SetRequireHandshake(true)
 
 	srvErr := srv.Serve()
+	_ = stdinPipe.Close()
+	if srvErr != nil {
+		cancel()
+	}
 
 	cmdErr := cmd.Wait()
 
@@ -88,7 +95,7 @@ func runRecord(app *cliApp, opts recordOptions) int {
 	if srvErr != nil {
 		app.errorf("Harness protocol error (or agent stopped): %v\n", srvErr)
 		exitCode = 3
-	} else if cmdErr != nil && cmdErr.Error() != "signal: killed" {
+	} else if cmdErr != nil {
 		app.errorf("Agent exited with error: %v\n", cmdErr)
 		exitCode = 3
 	}
@@ -142,7 +149,11 @@ func runRecord(app *cliApp, opts recordOptions) int {
 		return 3
 	}
 
-	app.printf("Successfully recorded run to %s\n", opts.out)
+	if exitCode == 0 {
+		app.printf("Successfully recorded run to %s\n", opts.out)
+	} else {
+		app.errorf("Saved partial recording to %s (exit code %d)\n", opts.out, exitCode)
+	}
 	return exitCode
 }
 
@@ -151,12 +162,22 @@ func newRecordCmd(app *cliApp) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "record",
 		Short: "Record an agent run",
+		Long: `Record an agent run into a portable, content-addressed bundle.
+
+The --agent command executes via "sh -c" with its working directory set to --dir.
+If your agent script or binary lives outside --dir, invoke it using an absolute path
+(for example: --agent "python3 $(pwd)/agents/agent.py").`,
+		Example: `  # Record an agent located inside the workspace directory
+  zyg record --dir ./workspace --agent "python3 agent.py" -o run.zip
+
+  # Record an agent located outside --dir using an absolute path
+  zyg record --dir ./workspace --agent "python3 $(pwd)/agents/agent.py" -o run.zip`,
 		RunE: func(_ *cobra.Command, _ []string) error {
 			return exitCodeErr(runRecord(app, opts))
 		},
 	}
-	cmd.Flags().StringVar(&opts.agent, "agent", "", "Trusted agent command to run via sh -c")
-	cmd.Flags().StringVar(&opts.dir, "dir", ".", "Directory to record")
+	cmd.Flags().StringVar(&opts.agent, "agent", "", "Trusted agent command to run via sh -c (working directory is --dir; use an absolute path for agents outside --dir)")
+	cmd.Flags().StringVar(&opts.dir, "dir", ".", "Directory to record (also used as the agent's working directory)")
 	opts.enc.register(cmd)
 	cmd.Flags().StringVarP(&opts.out, "out", "o", "run.zip", "Output bundle file")
 	cmd.Flags().BoolVar(&opts.sign, "sign", false, "Cryptographically sign bundle with an Ed25519 private key")

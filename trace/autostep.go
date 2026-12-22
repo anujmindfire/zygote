@@ -132,21 +132,31 @@ func (r *RunReplayer) ReplayEffectChunksWithActor(actor, op, key string) ([]byte
 
 // Finish verifies the final auto step the recording closed, if any.
 func (r *RunReplayer) Finish() error {
+	r.mu.Lock()
 	if !r.auto {
+		r.mu.Unlock()
 		return nil
 	}
-	steps := r.bundle.Recording.Steps
+	steps := r.allSteps
+	if r.stepIdx <= 0 || r.stepIdx > len(steps) {
+		r.mu.Unlock()
+		return nil
+	}
 	last := steps[r.stepIdx-1]
 	snap := r.world.Snapshot()
-	if needsFinal(true, last.Effects, last.Root, r.effects, hex.EncodeToString(snap.Root[:])) {
+	effects := r.effects
+	stepIdx := r.stepIdx
+	r.mu.Unlock()
+
+	if needsFinal(true, last.Effects, last.Root, effects, hex.EncodeToString(snap.Root[:])) {
 		_, err := r.Step(autoFinalName)
 		return err
 	}
-	if r.stepIdx < len(steps) && steps[r.stepIdx].Name == autoFinalName {
+	if stepIdx < len(steps) && steps[stepIdx].Name == autoFinalName {
 		return &journal.DivergenceError{
 			Class:   journal.ClassStepMismatch,
 			Message: fmt.Sprintf("expected %q, got no step", autoFinalName),
-			Step:    r.stepIdx,
+			Step:    stepIdx,
 		}
 	}
 	return nil

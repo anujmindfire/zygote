@@ -4,8 +4,13 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 
+	"github.com/mindfire-test/zygote/source"
 	"github.com/mindfire-test/zygote/source/localdir"
 	"github.com/mindfire-test/zygote/vfs"
 )
@@ -102,27 +107,82 @@ func worldFSList(w *vfs.World, p string) ([]FSEntry, error) {
 	return out, nil
 }
 
-func worldMaterialise(w *vfs.World, dir string) error {
+func worldMaterialise(w *vfs.World, dir, root string) error {
+	if strings.TrimSpace(root) == "" {
+		return fmt.Errorf("materialise root is not configured: %w", source.ErrPathEscape)
+	}
 	if dir == "" {
 		return errors.New("dir is required")
 	}
-	return localdir.New(dir).Apply(context.Background(), w)
+	if strings.ContainsRune(dir, '\x00') {
+		return errors.New("dir contains NUL byte")
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(dir), "/") {
+		if seg == ".." {
+			return source.ErrPathEscape
+		}
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	realRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return fmt.Errorf("resolving materialise root: %w", err)
+	}
+
+	var absDir string
+	if filepath.IsAbs(dir) {
+		absDir = filepath.Clean(dir)
+	} else {
+		absDir = filepath.Join(absRoot, dir)
+	}
+
+	// Check containment against both lexical absRoot and resolved realRoot
+	// (handles platforms where temp dirs live under symlinked parents like /var -> /private/var).
+	rel, err := filepath.Rel(absRoot, absDir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		rel, err = filepath.Rel(realRoot, absDir)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return source.ErrPathEscape
+		}
+	}
+
+	// Walk every path component inside realRoot and reject any symlink component.
+	target := realRoot
+	if rel != "." {
+		for _, seg := range strings.Split(rel, string(filepath.Separator)) {
+			if seg == "" || seg == "." || seg == ".." {
+				return source.ErrPathEscape
+			}
+			target = filepath.Join(target, seg)
+			fi, lerr := os.Lstat(target)
+			if lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+				return source.ErrPathEscape
+			}
+		}
+	}
+	return localdir.New(target).Apply(context.Background(), w)
+}
+
+func writeInputFiles(w *vfs.World, files map[string][]byte) error {
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		if err := w.WriteFile(p, files[p], 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Input loads files into the recorded world and closes a named input step.
 func (h *RecordHandler) Input(name string, files map[string][]byte) (*StepResult, error) {
 	err := h.r.Input(name, func(w *vfs.World) error {
-		paths := make([]string, 0, len(files))
-		for p := range files {
-			paths = append(paths, p)
-		}
-		sort.Strings(paths)
-		for _, p := range paths {
-			if err := w.WriteFile(p, files[p], 0o644); err != nil {
-				return err
-			}
-		}
-		return nil
+		return writeInputFiles(w, files)
 	})
 	if err != nil {
 		return nil, err
@@ -149,7 +209,7 @@ func (h *RecordHandler) FSList(path string) ([]FSEntry, error) {
 
 // Materialise exports the live world to a local directory.
 func (h *RecordHandler) Materialise(dir string) error {
-	return worldMaterialise(h.r.World(), dir)
+	return worldMaterialise(h.r.World(), dir, h.materialiseRoot)
 }
 
 // Done cleanly ends the recording session.
@@ -187,10 +247,68 @@ func (h *ReplayHandler) FSList(path string) ([]FSEntry, error) {
 
 // Materialise exports the replayed world to a local directory.
 func (h *ReplayHandler) Materialise(dir string) error {
-	return worldMaterialise(h.r.World(), dir)
+	return worldMaterialise(h.r.World(), dir, h.materialiseRoot)
 }
 
 // Done cleanly ends the replay session.
 func (h *ReplayHandler) Done() error {
+	return nil
+}
+
+// Input restores a recorded input step before step K (ignoring caller files, FR-3.3),
+// or records a live input step with files after step K (FR-3.2).
+func (h *ContinueHandler) Input(name string, files map[string][]byte) (*StepResult, error) {
+	chk, err := h.c.Input(name, func(w *vfs.World) error {
+		return writeInputFiles(w, files)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &StepResult{
+		Match:    chk.Match,
+		Expected: hex.EncodeToString(chk.Expected.Root[:]),
+		Actual:   hex.EncodeToString(chk.Actual.Root[:]),
+		Mode:     h.Mode(),
+	}, nil
+}
+
+// FSRead reads a file from the active continuation world (replayed before K, live after K).
+func (h *ContinueHandler) FSRead(path string) ([]byte, error) {
+	var data []byte
+	err := h.c.WithWorld(func(w *vfs.World) error {
+		var rerr error
+		data, rerr = w.ReadFile(path)
+		return rerr
+	})
+	return data, err
+}
+
+// FSWrite writes a file into the active continuation world (replayed before K, live after K).
+func (h *ContinueHandler) FSWrite(path string, data []byte, mode uint32) error {
+	return h.c.WithWorld(func(w *vfs.World) error {
+		return worldFSWrite(w, path, data, mode)
+	})
+}
+
+// FSList lists a directory in the active continuation world (replayed before K, live after K).
+func (h *ContinueHandler) FSList(path string) ([]FSEntry, error) {
+	var entries []FSEntry
+	err := h.c.WithWorld(func(w *vfs.World) error {
+		var lerr error
+		entries, lerr = worldFSList(w, path)
+		return lerr
+	})
+	return entries, err
+}
+
+// Materialise exports the active continuation world to a confined local directory (NFR-4.1).
+func (h *ContinueHandler) Materialise(dir string) error {
+	return h.c.WithWorld(func(w *vfs.World) error {
+		return worldMaterialise(w, dir, h.materialiseRoot)
+	})
+}
+
+// Done cleanly ends the continuation session.
+func (h *ContinueHandler) Done() error {
 	return nil
 }

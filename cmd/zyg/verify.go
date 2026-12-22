@@ -40,11 +40,29 @@ type verifyOptions struct {
 
 func runVerifyBundle(app *cliApp, opts verifyOptions, bundlePath string) int {
 	store := vfs.NewMemStore()
+	emitSingleJSON := func(valid bool, sigStatus, errMsg string, code int) int {
+		out := map[string]any{
+			"schema_version": verifySchemaVersion,
+			"bundle":         bundlePath,
+			"valid":          valid,
+			"signature":      sigStatus,
+			"exit_code":      code,
+		}
+		if errMsg != "" {
+			out["error"] = errMsg
+		}
+		b, _ := json.Marshal(out)
+		app.println(string(b))
+		return code
+	}
 
 	var extraOpts []trace.ImportOption
 	if opts.verifyKey != "" {
 		k, err := trace.LoadPublicKey(opts.verifyKey)
 		if err != nil {
+			if opts.json {
+				return emitSingleJSON(false, "error", fmt.Sprintf("loading public key: %v", err), 2)
+			}
 			app.errorf("Error loading public key: %v\n", err)
 			return 2
 		}
@@ -53,16 +71,28 @@ func runVerifyBundle(app *cliApp, opts verifyOptions, bundlePath string) int {
 
 	bundle, err := app.loadBundle(bundlePath, store, extraOpts...)
 	if err != nil {
+		if opts.json {
+			return emitSingleJSON(false, "invalid", err.Error(), 2)
+		}
 		app.errorf("Verification failed: %v\n", err)
 		return 2
 	}
 
 	switch {
 	case opts.verifyKey != "":
+		if opts.json {
+			return emitSingleJSON(true, "valid", "", 0)
+		}
 		app.printf("Bundle verified successfully. Signature: valid (verified with %s)\n", opts.verifyKey)
 	case len(bundle.Signature) > 0:
+		if opts.json {
+			return emitSingleJSON(true, "present_unverified", "", 0)
+		}
 		app.println("Bundle integrity valid. Signature: present (unverified, provide --verify-key to verify)")
 	default:
+		if opts.json {
+			return emitSingleJSON(true, "none", "", 0)
+		}
 		app.println("Bundle integrity valid. Signature: none")
 	}
 	return 0
@@ -225,7 +255,7 @@ func approveRecordings(app *cliApp, opts verifyOptions, path string, entries []a
 	return true
 }
 
-// earlyFail writes the markdown report (when requested) for a run that stopped before replaying and returns exit code 3.
+// earlyFail writes the markdown/JSON report (when requested) for a run that stopped before replaying and returns exit code 3.
 func earlyFail(app *cliApp, opts verifyOptions, msg string) int {
 	rep := verifyReport{
 		SchemaVersion: verifySchemaVersion,
@@ -233,6 +263,18 @@ func earlyFail(app *cliApp, opts verifyOptions, msg string) int {
 		ExitCode:      3,
 		Recordings:    []recordingResult{},
 		Warnings:      []approvalWarning{},
+	}
+	if opts.json {
+		out := map[string]any{
+			"schema_version": rep.SchemaVersion,
+			"corpus":         rep.Corpus,
+			"exit_code":      rep.ExitCode,
+			"error":          msg,
+			"recordings":     rep.Recordings,
+			"warnings":       rep.Warnings,
+		}
+		b, _ := json.Marshal(out)
+		app.println(string(b))
 	}
 	writeVerifyMarkdown(app.stderr, opts.markdown, rep, msg)
 	return 3
@@ -401,6 +443,8 @@ Approvals that no longer apply (recording missing from the corpus, now matching,
 
 To approve current divergences, run verify with --approve <recording> (repeatable) and --reason "<text>". Each named recording must be
 diverged; otherwise nothing is written and verify exits 3. The approvals file is rewritten atomically, sorted, keeping other entries.
+Note: version 1 approvals match on (recording, step, class) and do not pin a specific expected/actual world hash; a subsequent
+different world-hash divergence at the same (recording, step, class) will also match until the recording is re-baselined or the approval is removed.
 
 --markdown <file> additionally writes a Markdown report to <file> (atomically, with or without --json). It starts with a hidden
 "<!-- zyg-verify corpus=<corpus> -->" marker line, then the overall result, a table of unapproved divergences (recording, step,

@@ -44,6 +44,82 @@ func TestCanonicalizeManifest(t *testing.T) {
 	}
 }
 
+func TestCanonicalizeManifestRFC8785NoHTMLEscape(t *testing.T) {
+	rec := trace.Recording{
+		Version:  1,
+		Producer: "agent<1>&2",
+		Meta: map[string]string{
+			"a<b&c>": "x<y&z>",
+		},
+	}
+
+	canon, err := trace.CanonicalizeManifest(rec)
+	if err != nil {
+		t.Fatalf("CanonicalizeManifest failed: %v", err)
+	}
+	for _, forbidden := range [][]byte{[]byte(`\u003c`), []byte(`\u003e`), []byte(`\u0026`)} {
+		if bytes.Contains(canon, forbidden) {
+			t.Fatalf("RFC 8785 canonical JSON must not HTML-escape %s: %s", forbidden, canon)
+		}
+	}
+	if !bytes.Contains(canon, []byte(`"a<b&c>":"x<y&z>"`)) {
+		t.Fatalf("expected literal <, >, & in canonical JSON, got: %s", canon)
+	}
+}
+
+func TestCanonicalizeJSON_RFC8785FullVectors(t *testing.T) {
+	// 1. UTF-16 key ordering (§3.2.3): U+1F600 (UTF-16 0xD83D 0xDE00) must sort BEFORE U+E000 (UTF-16 0xE000),
+	// even though UTF-8 byte order puts 0xF0 > 0xEE.
+	raw := []byte("{\"\uE000\":1,\"\U0001F600\":2}")
+	canon, err := trace.CanonicalizeJSON(raw)
+	if err != nil {
+		t.Fatalf("CanonicalizeJSON UTF-16: %v", err)
+	}
+	want := "{\"\U0001F600\":2,\"\uE000\":1}"
+	if string(canon) != want {
+		t.Fatalf("UTF-16 sort mismatch:\n got: %s\nwant: %s", canon, want)
+	}
+
+	// 2. Minimal string escaping (§3.2.2.2): literal U+2028/U+2029, \b and \f (not \u0008/\u000c).
+	rawEsc := []byte(`{"s":"\u0008\u000c\u2028\u2029\u0001"}`)
+	canonEsc, err := trace.CanonicalizeJSON(rawEsc)
+	if err != nil {
+		t.Fatalf("CanonicalizeJSON escapes: %v", err)
+	}
+	wantEsc := "{\"s\":\"\\b\\f\u2028\u2029\\u0001\"}"
+	if string(canonEsc) != wantEsc {
+		t.Fatalf("escape mismatch:\n got: %q\nwant: %q", string(canonEsc), wantEsc)
+	}
+
+	// 3. Number canonicalization (§3.2.2.3): IEEE-754 binary64, -0 -> 0, exponent boundaries.
+	rawNum := []byte(`{"negZero":-0.0,"intNegZero":-0,"big":9007199254740993,"expHigh":1e21,"expLow":0.0000001,"trailZero":1.00,"upperExp":1E2}`)
+	canonNum, err := trace.CanonicalizeJSON(rawNum)
+	if err != nil {
+		t.Fatalf("CanonicalizeJSON numbers: %v", err)
+	}
+	wantNum := `{"big":9007199254740992,"expHigh":1e+21,"expLow":1e-7,"intNegZero":0,"negZero":0,"trailZero":1,"upperExp":100}`
+	if string(canonNum) != wantNum {
+		t.Fatalf("number mismatch:\n got: %s\nwant: %s", canonNum, wantNum)
+	}
+
+	// 3b. Trailing JSON tokens must be rejected.
+	if _, err := trace.CanonicalizeJSON([]byte(`{"a":1} {"b":2}`)); err == nil {
+		t.Fatal("expected error for trailing JSON tokens")
+	}
+
+	// 4. Malformed Ed25519 key lengths must return error/false, never panic.
+	rec := trace.Recording{Version: 1}
+	if _, err := trace.SignManifest(rec, []byte("short")); err == nil {
+		t.Fatal("expected error for short private key")
+	}
+	if trace.VerifyManifest(rec, []byte("short"), []byte("short")) {
+		t.Fatal("expected false for short public key/signature")
+	}
+	if trace.VerifyManifestBytes([]byte(`{"version":1,"extra":true}`), []byte("short"), []byte("short")) {
+		t.Fatal("expected false for short key in VerifyManifestBytes")
+	}
+}
+
 func TestSignAndVerifyManifest(t *testing.T) {
 	pub, priv, err := trace.GenerateKeyPair()
 	if err != nil {

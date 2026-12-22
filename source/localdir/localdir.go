@@ -55,11 +55,13 @@ func (a *Adapter) Fidelity() source.Fidelity {
 	return source.Fidelity{Tier: source.TierA, Limitations: limitations}
 }
 
-// Load loads a world.
+// Load loads a world using single-pass bottom-up batch snapshot construction (NFR-2.1).
 func (a *Adapter) Load(ctx context.Context, w *vfs.World) error {
 	a.ExcludedPaths = nil
+	var specs []vfs.FileSpec
+	store := w.Store()
 
-	return filepath.WalkDir(a.Root, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(a.Root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -70,7 +72,7 @@ func (a *Adapter) Load(ctx context.Context, w *vfs.World) error {
 		default:
 		}
 
-		if a.shouldExclude(d.Name()) {
+		if path != a.Root && a.shouldExclude(d.Name()) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -108,8 +110,22 @@ func (a *Adapter) Load(ctx context.Context, w *vfs.World) error {
 
 		rel = filepath.ToSlash(rel)
 
-		return w.WriteFile(rel, data, uint32(info.Mode().Perm())) //nolint:gosec // Perm() returns 9 permission bits
+		blobHash, err := store.Put(data)
+		if err != nil {
+			return err
+		}
+		specs = append(specs, vfs.FileSpec{
+			Path: rel,
+			Hash: blobHash,
+			Size: int64(len(data)),
+			Mode: uint32(info.Mode().Perm()), //nolint:gosec // Perm() returns 9 permission bits
+		})
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	return w.ApplyBatch(specs)
 }
 
 // Apply applies a world into a.Root, confining all writes with os.Root and refusing

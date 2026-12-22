@@ -7,7 +7,7 @@ Record any agent run, replay it exactly, fork it at the step where it went wrong
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/mindfire-test/zygote.svg)](https://pkg.go.dev/github.com/mindfire-test/zygote)
 [![Go Report Card](https://goreportcard.com/badge/github.com/mindfire-test/zygote)](https://goreportcard.com/report/github.com/mindfire-test/zygote)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Go 1.26.10+](https://img.shields.io/badge/go-1.26.10%2B-00ADD8.svg)
 
 </div>
@@ -35,11 +35,12 @@ constant by replaying its recorded answers, so the only thing that could have
 moved the world hash was the agent's own logic — and you get the step and the
 file.
 
-> **Status: v0.x.** The core library (`vfs`, `journal`, `trace`), the `zyg` CLI,
+> **Status: v0.x (pre-1.0).** The core library (`vfs`, `journal`, `trace`), the `zyg` CLI,
 > the stdio JSON-RPC harness (with Python and TypeScript clients), redaction,
 > bundle signing/encryption, MCP server, source adapters, and the `spec/v1`
 > conformance suite are implemented and tested under `-race` — see
-> [Project status](#project-status).
+> [Project status](#project-status). **Note (SRS §9):** Prior to `v1.0.0`, the
+> bundle and recording format may introduce breaking changes.
 
 ---
 
@@ -85,8 +86,9 @@ trace.ExportFile("run.zip", store, r.Recording())
 Later, on any machine:
 
 ```go
-rec, _, _ := trace.ImportFile("run.zip", vfs.NewMemStore())
-replay := trace.Replaying(store, rec)
+replayStore := vfs.NewMemStore()
+bundle, _ := trace.ImportFile("run.zip", replayStore)
+replay, _ := trace.Replay(replayStore, &bundle)
 
 err := myAgent(replay)   // same code, zero model calls, no network
 // err names the first step whose world differs, if any
@@ -293,18 +295,22 @@ Global flags available on all commands: `--identity-file <path>` (or `ZYG_IDENTI
 
 ### Record & replay
 
+> **Working directory note:** `zyg record` executes `--agent` with its working directory set to `--dir`.
+> If your agent script or binary lives outside `--dir`, pass an absolute path (for example, `python3 "$(pwd)/agents/agent.py"`).
+> `zyg replay` executes `--agent` in your current working directory.
+
 ```bash
-# Record an agent run (optional zstd compression, Ed25519 signing, age encryption)
-zyg record --dir ./repo --agent ./my-agent -o run.zip \
+# Record an agent located outside --dir (use an absolute path for the agent)
+zyg record --dir ./repo --agent "python3 $(pwd)/agents/agent.py" -o run.zip \
   [--auto-step] [--compress] [--sign --key signing.key] \
   [--encrypt --recipient <age-pubkey> | --recipients-file <file> | --passphrase]
 
 # Replay a bundle offline (exact match, JSON output, signature verification, what-if substitution)
-zyg replay run.zip --agent ./my-agent \
+zyg replay run.zip --agent "python3 $(pwd)/agents/agent.py" \
   [--json] [--verify-key signing.pub] [--substitute <seq>=<file>]
 
 # Replay up to step K, then switch to live recording into a new bundle
-zyg replay run.zip --agent ./my-agent --until 2 --continue-live -o continued.zip \
+zyg replay run.zip --agent "python3 $(pwd)/agents/agent.py" --until 2 --continue-live -o continued.zip \
   [--policy .zygote/redact.yaml]
 ```
 
@@ -319,6 +325,8 @@ zyg verify --corpus ./recordings --agent ./my-agent \
   [--verify-key signing.pub] [--approvals <file>] [--approve <rec> --reason "<text>"] \
   [--json] [--markdown report.md] [--timeout 5m] [-j 8]
 ```
+
+> **Approvals matching scope (FR-5.9):** `version: 1` approvals in `.zygote/approvals.yaml` match on `(recording, step, class)`. They do not pin a specific expected/actual world hash, so a subsequent different world-hash divergence at the same `(recording, step, class)` will also be marked approved until the recording is re-baselined or the approval entry is removed.
 
 ### Inspect, diff, fork & redact
 
@@ -383,4 +391,4 @@ feature; one that replays across all of them is a category.
 
 ## License
 
-[Apache-2.0](LICENSE) for code. The format specification is CC-BY-4.0.
+[MIT](LICENSE) for code. The format specification is CC-BY-4.0.

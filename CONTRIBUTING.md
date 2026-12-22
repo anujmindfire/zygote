@@ -23,7 +23,7 @@ To build and test zygote locally, you will need:
 - `golangci-lint` (Install via `brew install golangci-lint`)
 
 ### 1. Clone and Install Hooks
-Once you have cloned the repository, install the git hooks. These hooks enforce formatting (`gofmt`), trailing whitespace, end-of-file newlines, YAML syntax, Conventional Commits, and DCO sign-off.
+Once you have cloned the repository, install the git hooks. `pre-commit` enforces formatting (`gofmt`), trailing whitespace, end-of-file newlines, YAML syntax, and Conventional Commits; `lefthook` (`make hooks`) and CI `commit-lint` additionally enforce DCO `Signed-off-by` sign-off.
 
 Using `pre-commit` (`.pre-commit-config.yaml` sets `default_install_hook_types: [pre-commit, commit-msg]`):
 

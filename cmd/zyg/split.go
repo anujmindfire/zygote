@@ -61,7 +61,14 @@ Exit codes: 2 the archive is unreadable, corrupt, cannot be decrypted or is a si
 			return exitCodeErr(runSplit(app, opts, args[0]))
 		},
 	}
+	var into string
 	cmd.Flags().StringVarP(&opts.out, "out", "o", "", "Output directory")
+	cmd.Flags().StringVar(&into, "into", "", "Alias for --out (output directory)")
+	cmd.PreRun = func(_ *cobra.Command, _ []string) {
+		if opts.out == "" && into != "" {
+			opts.out = into
+		}
+	}
 	cmd.Flags().StringArrayVar(&opts.runs, "run", nil, "Run to extract (repeatable; default all runs)")
 	cmd.Flags().BoolVar(&opts.force, "force", false, "Overwrite existing files in the output directory")
 	opts.enc.register(cmd)

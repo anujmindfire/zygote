@@ -1,52 +1,69 @@
 package harness_test
 
 import (
+	"bufio"
 	"fmt"
 	"io"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/mindfire-test/zygote/harness"
+	"github.com/mindfire-test/zygote/trace"
+	"github.com/mindfire-test/zygote/vfs"
 )
 
-type dummyHandler struct{}
-
-func (d *dummyHandler) Handshake(_ int) (int, error) { return 1, nil }
-func (d *dummyHandler) Effect(_, _ string, _ []byte) ([]byte, error) {
-	return []byte("ok"), nil
-}
-func (d *dummyHandler) Step(_ string) (*harness.StepResult, error) {
-	return &harness.StepResult{Match: true}, nil
-}
-
-type pipeReader struct {
-	data [][]byte
-	idx  int
-}
-
-func (p *pipeReader) Read(b []byte) (n int, err error) {
-	if p.idx >= len(p.data) {
-		return 0, io.EOF
-	}
-	n = copy(b, p.data[p.idx])
-	p.idx++
-	return n, nil
-}
-
 func BenchmarkHarnessRoundTrip(b *testing.B) {
-	// NFR-1.8 Harness round trip (effect call): p99 < 1 ms
-	var requests [][]byte
-	requests = append(requests, []byte(`{"jsonrpc":"2.0", "id":1, "method":"handshake", "params":{"version":1}}`+"\n"))
+	// NFR-1.8 Harness round trip (synchronous effect call): p99 < 1 ms.
+	srvInR, clientOutW := io.Pipe()
+	clientInR, srvOutW := io.Pipe()
 
-	for i := 0; i < b.N; i++ {
-		req := fmt.Sprintf(`{"jsonrpc":"2.0", "id":%d, "method":"effect", "params":{"op":"test", "key":"key", "value":""}}`+"\n", i+2)
-		requests = append(requests, []byte(req))
+	store := vfs.NewMemStore()
+	rec := trace.Record(store)
+	rec.Step("init")
+
+	srv := harness.NewServer(srvInR, srvOutW, harness.NewRecordHandler(rec))
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.Serve()
+	}()
+
+	reader := bufio.NewReader(clientInR)
+	// Perform handshake outside timed loop.
+	if _, err := io.WriteString(clientOutW, `{"jsonrpc":"2.0","id":1,"method":"handshake","params":{"version":1}}`+"\n"); err != nil {
+		b.Fatal(err)
+	}
+	if _, err := reader.ReadBytes('\n'); err != nil {
+		b.Fatal(err)
 	}
 
-	reader := &pipeReader{data: requests}
-	writer := io.Discard
-
-	srv := harness.NewServer(reader, writer, &dummyHandler{})
-
+	latencies := make([]time.Duration, 0, b.N)
+	b.ReportAllocs()
 	b.ResetTimer()
-	_ = srv.Serve()
+	for i := 0; i < b.N; i++ {
+		t0 := time.Now()
+		req := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"effect","params":{"op":"model","key":"k","value":"b2s="}}`+"\n", i+2)
+		if _, err := io.WriteString(clientOutW, req); err != nil {
+			b.Fatal(err)
+		}
+		if _, err := reader.ReadBytes('\n'); err != nil {
+			b.Fatal(err)
+		}
+		latencies = append(latencies, time.Since(t0))
+	}
+	b.StopTimer()
+
+	_ = clientOutW.Close()
+	if err := <-done; err != nil {
+		b.Fatalf("Serve error: %v", err)
+	}
+	_ = clientInR.Close()
+	_ = srvOutW.Close()
+
+	if len(latencies) > 0 {
+		slices.Sort(latencies)
+		p99Idx := int(float64(len(latencies)-1) * 0.99)
+		p99Us := float64(latencies[p99Idx].Nanoseconds()) / 1000.0
+		b.ReportMetric(p99Us, "p99-µs/op")
+	}
 }

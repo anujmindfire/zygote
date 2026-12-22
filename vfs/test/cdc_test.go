@@ -3,6 +3,8 @@ package vfs_test
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"math/rand"
 	"testing"
 
@@ -96,5 +98,53 @@ func TestWorldWriteFileChunkedVerifyAndReachable(t *testing.T) {
 	// Expect root tree + data tree + small blob + manifest + multiple CDC chunks.
 	if len(reach) < 6 {
 		t.Fatalf("expected >=6 reachable objects including CDC chunks, got %d", len(reach))
+	}
+
+	// TC-04: fs.FS Open / fs.ReadFile must transparently reassemble CDC-chunked files.
+	fsBytes, err := fs.ReadFile(w, "data/large.bin")
+	if err != nil {
+		t.Fatalf("fs.ReadFile large CDC file: %v", err)
+	}
+	if !bytes.Equal(fsBytes, big) {
+		t.Fatalf("fs.ReadFile CDC mismatch: got %d bytes, want %d", len(fsBytes), len(big))
+	}
+
+	// Boundary checks: empty file, Threshold-1, Threshold, Threshold+1.
+	for _, tc := range []struct {
+		name string
+		size int
+	}{
+		{"empty.bin", 0},
+		{"below.bin", cfg.Threshold - 1},
+		{"exact.bin", cfg.Threshold},
+		{"above.bin", cfg.Threshold + 1},
+	} {
+		data := make([]byte, tc.size)
+		for i := range data {
+			data[i] = byte((i * 31) % 251)
+		}
+		if err := w.WriteFileChunked(tc.name, data, 0o644, cfg); err != nil {
+			t.Fatalf("WriteFileChunked(%s): %v", tc.name, err)
+		}
+		got, err := fs.ReadFile(w, tc.name)
+		if err != nil {
+			t.Fatalf("fs.ReadFile(%s): %v", tc.name, err)
+		}
+		if !bytes.Equal(got, data) {
+			t.Fatalf("fs.ReadFile(%s) mismatch: got %d bytes, want %d", tc.name, len(got), len(data))
+		}
+	}
+}
+
+func TestReadChunkedMissingChunk(t *testing.T) {
+	store := vfs.NewMemStore()
+	missingHash := vfs.Hash{1, 2, 3}
+	manifest := vfs.EncodeChunkManifest([]vfs.Hash{missingHash})
+	mh, err := store.Put(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vfs.ReadChunked(store, mh); !errors.Is(err, vfs.ErrMissingBlock) {
+		t.Fatalf("expected ErrMissingBlock, got %v", err)
 	}
 }

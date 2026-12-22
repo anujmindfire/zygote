@@ -106,29 +106,31 @@ func TestServerMultiActor(t *testing.T) {
 }
 
 func TestServerActorUnsupportedError(t *testing.T) {
-	input := `{"jsonrpc": "2.0", "method": "effect", "params": {"op": "model", "key": "k1", "value": "SGVsbG8=", "actor": "worker-1"}, "id": 1}
-{"jsonrpc": "2.0", "method": "step", "params": {"name": "step-A", "actor": "worker-1"}, "id": 2}
-{"jsonrpc": "2.0", "method": "step", "params": {"name": "step-B", "parent_id": 0}, "id": 3}
-`
-	var out bytes.Buffer
-	h := &mockHandler{}
-	srv := harness.NewServer(strings.NewReader(input), &out, h)
+	cases := []struct {
+		name  string
+		input string
+	}{
+		{"effect_actor", `{"jsonrpc": "2.0", "method": "effect", "params": {"op": "model", "key": "k1", "value": "SGVsbG8=", "actor": "worker-1"}, "id": 1}` + "\n"},
+		{"step_actor", `{"jsonrpc": "2.0", "method": "step", "params": {"name": "step-A", "actor": "worker-1"}, "id": 2}` + "\n"},
+		{"step_parent_id", `{"jsonrpc": "2.0", "method": "step", "params": {"name": "step-B", "parent_id": 0}, "id": 3}` + "\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			h := &mockHandler{}
+			srv := harness.NewServer(strings.NewReader(tc.input), &out, h)
 
-	if err := srv.Serve(); err != nil {
-		t.Fatalf("Serve failed: %v", err)
-	}
-
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("Expected 3 responses, got %d: %v", len(lines), lines)
-	}
-	for i, line := range lines {
-		if !strings.Contains(line, `"error"`) || !strings.Contains(line, `-32602`) {
-			t.Errorf("response %d: expected JSON-RPC ErrInvalidParams error, got: %s", i+1, line)
-		}
-	}
-	if h.opCalled {
-		t.Error("Effect must not be called when actor is unsupported")
+			if err := srv.Serve(); err == nil {
+				t.Fatalf("expected Serve to fail closed on unsupported %s", tc.name)
+			}
+			line := strings.TrimSpace(out.String())
+			if !strings.Contains(line, `"error"`) || !strings.Contains(line, `-32602`) {
+				t.Errorf("expected JSON-RPC ErrInvalidParams error, got: %s", line)
+			}
+			if h.opCalled {
+				t.Error("Effect must not be called when actor is unsupported")
+			}
+		})
 	}
 }
 
@@ -189,5 +191,122 @@ func TestServerStrictSchedulerNoDeadlock(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(lines) != 2 {
 		t.Fatalf("expected 2 responses, got %d: %v", len(lines), lines)
+	}
+}
+
+func TestHandshakeVersionNegotiation(t *testing.T) {
+	store := vfs.NewMemStore()
+	r := trace.Record(store)
+	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"handshake","params":{"version":99}}` + "\n")
+	var out bytes.Buffer
+	srv := harness.NewServer(in, &out, harness.NewRecordHandler(r))
+	if err := srv.Serve(); err == nil {
+		t.Fatal("expected Serve to fail closed on unsupported handshake version 99")
+	}
+	if !strings.Contains(out.String(), "unsupported harness protocol version 99") {
+		t.Fatalf("expected version error in JSON-RPC response, got: %s", out.String())
+	}
+}
+
+func TestHandshakeRequiredAndProtocolFailClosed(t *testing.T) {
+	t.Run("effect_before_handshake_fails_closed", func(t *testing.T) {
+		store := vfs.NewMemStore()
+		r := trace.Record(store)
+		in := strings.NewReader(
+			`{"jsonrpc":"2.0","id":1,"method":"effect","params":{"op":"model","key":"k1","value":"b2s="}}` + "\n" +
+				`{"jsonrpc":"2.0","id":2,"method":"step","params":{"name":"after-error"}}` + "\n",
+		)
+		var out bytes.Buffer
+		srv := harness.NewServer(in, &out, harness.NewRecordHandler(r))
+		srv.SetRequireHandshake(true)
+		if err := srv.Serve(); err == nil {
+			t.Fatal("expected Serve to fail closed when effect precedes handshake")
+		}
+		if !strings.Contains(out.String(), "handshake required") {
+			t.Fatalf("expected handshake required error response, got: %s", out.String())
+		}
+		if len(r.Recording().Effects) != 0 || len(r.Recording().Steps) != 0 {
+			t.Fatalf("expected zero state mutation after protocol failure, got %d effects, %d steps",
+				len(r.Recording().Effects), len(r.Recording().Steps))
+		}
+	})
+
+	t.Run("valid_handshake_then_operations_succeed", func(t *testing.T) {
+		store := vfs.NewMemStore()
+		r := trace.Record(store)
+		in := strings.NewReader(
+			`{"jsonrpc":"2.0","id":1,"method":"handshake","params":{"version":1}}` + "\n" +
+				`{"jsonrpc":"2.0","id":2,"method":"effect","params":{"op":"model","key":"k1","value":"b2s="}}` + "\n" +
+				`{"jsonrpc":"2.0","id":3,"method":"step","params":{"name":"s1"}}` + "\n",
+		)
+		var out bytes.Buffer
+		srv := harness.NewServer(in, &out, harness.NewRecordHandler(r))
+		srv.SetRequireHandshake(true)
+		if err := srv.Serve(); err != nil {
+			t.Fatalf("unexpected error after valid handshake: %v", err)
+		}
+		if len(r.Recording().Effects) != 1 || len(r.Recording().Steps) != 1 {
+			t.Fatalf("expected 1 effect and 1 step, got %d and %d", len(r.Recording().Effects), len(r.Recording().Steps))
+		}
+	})
+
+	for _, tc := range []struct {
+		name   string
+		frames string
+	}{
+		{
+			name:   "malformed_handshake_params",
+			frames: `{"jsonrpc":"2.0","id":1,"method":"handshake","params":"bad"}` + "\n",
+		},
+		{
+			name: "malformed_effect_params",
+			frames: `{"jsonrpc":"2.0","id":1,"method":"handshake","params":{"version":1}}` + "\n" +
+				`{"jsonrpc":"2.0","id":2,"method":"effect","params":"bad"}` + "\n" +
+				`{"jsonrpc":"2.0","id":3,"method":"step","params":{"name":"never"}}` + "\n",
+		},
+		{
+			name: "malformed_step_params",
+			frames: `{"jsonrpc":"2.0","id":1,"method":"handshake","params":{"version":1}}` + "\n" +
+				`{"jsonrpc":"2.0","id":2,"method":"step","params":"bad"}` + "\n" +
+				`{"jsonrpc":"2.0","id":3,"method":"step","params":{"name":"never"}}` + "\n",
+		},
+		{
+			name: "malformed_input_params",
+			frames: `{"jsonrpc":"2.0","id":1,"method":"handshake","params":{"version":1}}` + "\n" +
+				`{"jsonrpc":"2.0","id":2,"method":"input","params":"bad"}` + "\n" +
+				`{"jsonrpc":"2.0","id":3,"method":"step","params":{"name":"never"}}` + "\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := vfs.NewMemStore()
+			r := trace.Record(store)
+			var out bytes.Buffer
+			srv := harness.NewServer(strings.NewReader(tc.frames), &out, harness.NewRecordHandler(r))
+			srv.SetRequireHandshake(true)
+			if err := srv.Serve(); err == nil {
+				t.Fatalf("expected %s to fail closed", tc.name)
+			}
+			if !strings.Contains(out.String(), `-32602`) {
+				t.Fatalf("expected -32602 JSON-RPC error response for %s, got: %s", tc.name, out.String())
+			}
+			if len(r.Recording().Steps) != 0 {
+				t.Fatalf("step must not be recorded after %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestExtendedFSNotificationErrorEmitsNoResponse(t *testing.T) {
+	store := vfs.NewMemStore()
+	r := trace.Record(store)
+	// Notification (no "id") for fs.read of a nonexistent file must fail without emitting a JSON-RPC response.
+	frames := `{"jsonrpc":"2.0","method":"fs.read","params":{"path":"missing.txt"}}` + "\n"
+	var out bytes.Buffer
+	srv := harness.NewServer(strings.NewReader(frames), &out, harness.NewRecordHandler(r))
+	if err := srv.Serve(); err == nil {
+		t.Fatal("expected Serve to return error for failed fs.read")
+	}
+	if out.Len() != 0 {
+		t.Fatalf("JSON-RPC 2.0 notification must not emit a response, got: %q", out.String())
 	}
 }

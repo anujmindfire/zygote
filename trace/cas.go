@@ -60,11 +60,11 @@ func (c exportConfig) limit() int {
 }
 
 func parseRef(ref string) (vfs.Hash, error) {
-	var h vfs.Hash
-	if len(ref) != len(h)*2 {
-		return h, fmt.Errorf("%w: value_ref %q is not 64 hex characters", ErrInvalidEffect, ref)
+	if len(ref) != len(vfs.Hash{})*2 {
+		return vfs.Hash{}, fmt.Errorf("%w: value_ref %q is not 64 hex characters", ErrInvalidEffect, ref)
 	}
-	if _, err := hex.Decode(h[:], []byte(ref)); err != nil || hex.EncodeToString(h[:]) != ref {
+	h, ok := isObjectName(ref)
+	if !ok {
 		return vfs.Hash{}, fmt.Errorf("%w: value_ref %q is not 64 lowercase hex characters", ErrInvalidEffect, ref)
 	}
 	return h, nil

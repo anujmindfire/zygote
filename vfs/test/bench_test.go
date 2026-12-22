@@ -1,11 +1,25 @@
 package vfs_test
 
 import (
+	"encoding/binary"
 	"fmt"
+	"runtime"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/mindfire-test/zygote/vfs"
 )
+
+func reportP99Micros(b *testing.B, samples []time.Duration) {
+	b.Helper()
+	if len(samples) == 0 {
+		return
+	}
+	slices.Sort(samples)
+	idx := int(float64(len(samples)-1) * 0.99)
+	b.ReportMetric(float64(samples[idx].Nanoseconds())/1000.0, "p99-µs/op")
+}
 
 func BenchmarkForkLargeWorld(b *testing.B) {
 	s := vfs.NewMemStore()
@@ -19,35 +33,95 @@ func BenchmarkForkLargeWorld(b *testing.B) {
 	}
 
 	snap := w.Snapshot()
+	// Sample 1000 fork latencies for p99 without perturbing ns/op in the tight loop.
+	samples := make([]time.Duration, 1000)
+	for i := range samples {
+		t0 := time.Now()
+		_ = vfs.Fork(s, snap)
+		samples[i] = time.Since(t0)
+	}
 
+	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
 		_ = vfs.Fork(s, snap)
 	}
+	b.StopTimer()
+	reportP99Micros(b, samples)
 }
 
-// BenchmarkWriteFileLargeWorld measures NFR-1.3: writing one file into a 100,000-file world (O(depth)).
+// BenchmarkSnapshotLargeWorld measures NFR-1.2: Snapshot is O(1), p99 < 1 µs.
+func BenchmarkSnapshotLargeWorld(b *testing.B) {
+	s := vfs.NewMemStore()
+	w := vfs.NewWorld(s)
+
+	for i := 0; i < 10000; i++ {
+		path := fmt.Sprintf("dir/file_%d.txt", i)
+		if err := w.WriteFile(path, []byte("data"), 0o644); err != nil {
+			b.Fatalf("WriteFile failed: %v", err)
+		}
+	}
+
+	samples := make([]time.Duration, 1000)
+	for i := range samples {
+		t0 := time.Now()
+		_ = w.Snapshot()
+		samples[i] = time.Since(t0)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		_ = w.Snapshot()
+	}
+	b.StopTimer()
+	reportP99Micros(b, samples)
+}
+
+// BenchmarkWriteFileLargeWorld measures NFR-1.3: writing one file with unique content into a 100,000-file world (O(depth)).
 func BenchmarkWriteFileLargeWorld(b *testing.B) {
 	s := vfs.NewMemStore()
 	w := vfs.NewWorld(s)
 
 	const numFiles = 100_000
-	for i := 0; i < numFiles; i++ {
-		p := fmt.Sprintf("d%02d/s%02d/file_%06d.txt", i%100, (i/100)%100, i)
-		if err := w.WriteFile(p, []byte("x"), 0o644); err != nil {
-			b.Fatalf("WriteFile setup failed: %v", err)
+	blobHash, err := s.Put([]byte("x"))
+	if err != nil {
+		b.Fatalf("Put setup failed: %v", err)
+	}
+	{
+		specs := make([]vfs.FileSpec, numFiles)
+		for i := 0; i < numFiles; i++ {
+			specs[i] = vfs.FileSpec{
+				Path: fmt.Sprintf("d%02d/s%02d/file_%06d.txt", i%100, (i/100)%100, i),
+				Hash: blobHash,
+				Size: 1,
+				Mode: 0o644,
+			}
+		}
+		if err := w.ApplyBatch(specs); err != nil {
+			b.Fatalf("ApplyBatch setup failed: %v", err)
 		}
 	}
+	runtime.GC()
 	baseSnap := w.Snapshot()
-	payload := []byte("updated content")
+	payload := make([]byte, 32)
+	var iter uint64
+	samples := make([]time.Duration, 0, 4096)
 
+	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
+		iter++
+		binary.BigEndian.PutUint64(payload[:8], iter)
 		fw := vfs.Fork(s, baseSnap)
+		t0 := time.Now()
 		if err := fw.WriteFile("d00/s00/file_000000.txt", payload, 0o644); err != nil {
 			b.Fatalf("WriteFile failed: %v", err)
 		}
+		samples = append(samples, time.Since(t0))
 	}
+	b.StopTimer()
+	reportP99Micros(b, samples)
 }
 
 // BenchmarkDiffLargeWorld measures NFR-1.4: diffing two 10,000-file worlds differing in k=5 files (O(k*depth)).
@@ -70,6 +144,7 @@ func BenchmarkDiffLargeWorld(b *testing.B) {
 	}
 	snapB := w.Snapshot()
 
+	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
 		changes, err := vfs.Diff(s, snapA, snapB)

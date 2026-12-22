@@ -149,7 +149,10 @@ func (app *cliApp) replayWith(ctx context.Context, load func(vfs.Store) (trace.B
 		return failedReplay(verdictError, stage, err)
 	}
 
+	// ReplayHandler intentionally leaves materialiseRoot unset so materialise RPCs
+	// fail closed during pure replay (PR-1, NFR-4.1).
 	srv := harness.NewServer(stdoutPipe, stdinPipe, harness.NewReplayHandler(r))
+	srv.SetRequireHandshake(true)
 	serveDone := make(chan error, 1)
 	go func() { serveDone <- srv.Serve() }()
 

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/hex"
 	"strconv"
 
 	"github.com/mindfire-test/zygote/source/localdir"
@@ -41,14 +40,11 @@ func runFork(app *cliApp, opts forkOptions, bundlePath, stepStr string) int {
 	step := bundle.Recording.Steps[stepNum]
 	rootHex := step.Root
 
-	hBytes, err := hex.DecodeString(rootHex)
+	h, err := vfs.ParseHash(rootHex)
 	if err != nil {
 		app.errorf("Invalid root hash in bundle: %v\n", err)
 		return 2
 	}
-
-	var h vfs.Hash
-	copy(h[:], hBytes)
 
 	world := vfs.Fork(store, vfs.Snapshot{Root: h})
 

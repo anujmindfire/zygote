@@ -1,8 +1,8 @@
 # Concurrency Model Design Note (SRS OD-4 / M3-P7)
 
-**Status:** Spike Design Note (Input to M4-P6 `#61` and `spec/v1` M4-P1 `#56`)
-**Issue:** [#70](https://github.com/mindfire-test/zygote/issues/70)
-**Scope:** Design only — no runtime concurrency code is shipped in M3 ("do not ship a partial answer", SRS OD-4).
+**Status:** Implemented in M4-P6 (`#61`) — originally authored as M3-P7 Spike Design Note
+**Issue:** [#70](https://github.com/mindfire-test/zygote/issues/70), [#61](https://github.com/mindfire-test/zygote/issues/61)
+**Scope:** Historical M3 design note; per-actor journals, recorded interleaving, and per-actor harness queues are now implemented in `journal/` and `harness/`.
 
 ---
 

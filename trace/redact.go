@@ -4,7 +4,8 @@ import (
 	"bytes"
 	"encoding/hex"
 	"fmt"
-	"path/filepath"
+	"maps"
+	"path"
 
 	"github.com/mindfire-test/zygote/internal/redact"
 	"github.com/mindfire-test/zygote/journal"
@@ -15,6 +16,11 @@ import (
 func hashBytes(b []byte) vfs.Hash {
 	h := blake3.Sum256(b)
 	return vfs.Hash(h)
+}
+
+type redactMemoKey struct {
+	hash vfs.Hash
+	path string
 }
 
 // RedactBundle takes an input bundle and applies the policy. It returns a new
@@ -60,13 +66,16 @@ func RedactBundle(in *Bundle, policy *redact.Policy) (*Bundle, error) {
 		newEffects = append(newEffects, newEntry)
 	}
 
-	var newSteps []Step
-	memo := make(map[vfs.Hash]vfs.Hash)
-	memo[vfs.EmptyTreeHash] = vfs.EmptyTreeHash
+	cdcCfg := vfs.DefaultCDCConfig()
+	memo := make(map[redactMemoKey]vfs.Hash)
 
 	var redactTree func(hash vfs.Hash, currentPath string) (vfs.Hash, error)
 	redactTree = func(hash vfs.Hash, currentPath string) (vfs.Hash, error) {
-		if newH, ok := memo[hash]; ok {
+		if hash == vfs.EmptyTreeHash {
+			return vfs.EmptyTreeHash, nil
+		}
+		mk := redactMemoKey{hash: hash, path: currentPath}
+		if newH, ok := memo[mk]; ok {
 			return newH, nil
 		}
 
@@ -82,7 +91,10 @@ func RedactBundle(in *Bundle, policy *redact.Policy) (*Bundle, error) {
 
 		var newTree vfs.Tree
 		for _, entry := range tree {
-			fullPath := filepath.Join(currentPath, entry.Name)
+			fullPath := entry.Name
+			if currentPath != "" {
+				fullPath = path.Join(currentPath, entry.Name)
+			}
 			if entry.Kind == vfs.KindDir {
 				newDirHash, err := redactTree(entry.Hash, fullPath)
 				if err != nil {
@@ -92,9 +104,17 @@ func RedactBundle(in *Bundle, policy *redact.Policy) (*Bundle, error) {
 				newEntry.Hash = newDirHash
 				newTree = append(newTree, newEntry)
 			} else {
-				fileBytes, ok := in.Store.Get(entry.Hash)
+				rawBlob, ok := in.Store.Get(entry.Hash)
 				if !ok {
 					return vfs.Hash{}, fmt.Errorf("file object not found: %x", entry.Hash[:])
+				}
+				_, wasChunked := vfs.DecodeChunkManifest(rawBlob)
+				fileBytes := rawBlob
+				if wasChunked {
+					fileBytes, err = vfs.ReadChunked(in.Store, entry.Hash)
+					if err != nil {
+						return vfs.Hash{}, fmt.Errorf("reading file object %x: %w", entry.Hash[:], err)
+					}
 				}
 
 				res, err := eng.Process(fullPath, fileBytes)
@@ -110,7 +130,12 @@ func RedactBundle(in *Bundle, policy *redact.Policy) (*Bundle, error) {
 					newBytes = res.Content
 				}
 
-				newFileHash, err := outStore.Put(newBytes)
+				var newFileHash vfs.Hash
+				if wasChunked && len(newBytes) >= cdcCfg.Threshold {
+					newFileHash, _, err = vfs.StoreChunked(outStore, newBytes, cdcCfg)
+				} else {
+					newFileHash, err = outStore.Put(newBytes)
+				}
 				if err != nil {
 					return vfs.Hash{}, err
 				}
@@ -129,26 +154,48 @@ func RedactBundle(in *Bundle, policy *redact.Policy) (*Bundle, error) {
 			return vfs.Hash{}, err
 		}
 
-		memo[hash] = newRootHash
+		memo[mk] = newRootHash
 		return newRootHash, nil
 	}
 
-	for _, step := range in.Recording.Steps {
-		decoded, err := hex.DecodeString(step.Root)
-		if err != nil || len(decoded) != 32 {
-			return nil, fmt.Errorf("invalid root hash hex: %s", step.Root)
+	var redactStep func(step Step) (Step, error)
+	redactStep = func(step Step) (Step, error) {
+		oldRoot, err := vfs.ParseHash(step.Root)
+		if err != nil {
+			return Step{}, fmt.Errorf("invalid root hash hex: %s", step.Root)
 		}
-		var oldRoot vfs.Hash
-		copy(oldRoot[:], decoded)
 
 		newRoot, err := redactTree(oldRoot, "")
 		if err != nil {
-			return nil, err
+			return Step{}, err
 		}
 
 		newStep := step
 		newStep.Root = hex.EncodeToString(newRoot[:])
-		newSteps = append(newSteps, newStep)
+		if step.Metadata != nil {
+			newStep.Metadata = maps.Clone(step.Metadata)
+		}
+		if len(step.Children) > 0 {
+			newChildren := make([]Step, len(step.Children))
+			for i, child := range step.Children {
+				rc, err := redactStep(child)
+				if err != nil {
+					return Step{}, err
+				}
+				newChildren[i] = rc
+			}
+			newStep.Children = newChildren
+		}
+		return newStep, nil
+	}
+
+	newSteps := make([]Step, 0, len(in.Recording.Steps))
+	for _, step := range in.Recording.Steps {
+		rs, err := redactStep(step)
+		if err != nil {
+			return nil, err
+		}
+		newSteps = append(newSteps, rs)
 	}
 
 	var newFidelity *Fidelity
@@ -159,14 +206,27 @@ func RedactBundle(in *Bundle, policy *redact.Policy) (*Bundle, error) {
 		}
 	}
 
+	var newMeta map[string]string
+	if in.Recording.Meta != nil {
+		newMeta = maps.Clone(in.Recording.Meta)
+	}
+
+	redactionApplied := in.Recording.RedactionApplied
+	if redactionApplied == "" {
+		redactionApplied = "policy"
+	}
+
 	out := &Bundle{
 		Recording: Recording{
-			Version:       in.Recording.Version,
-			Fidelity:      newFidelity,
-			Meta:          in.Recording.Meta,
-			Steps:         newSteps,
-			Effects:       newEffects,
-			HasRawPrompts: hasRawPrompts,
+			Version:          in.Recording.Version,
+			HashAlgorithm:    in.Recording.HashAlgorithm,
+			Producer:         in.Recording.Producer,
+			RedactionApplied: redactionApplied,
+			Fidelity:         newFidelity,
+			Meta:             newMeta,
+			Steps:            newSteps,
+			Effects:          newEffects,
+			HasRawPrompts:    hasRawPrompts,
 		},
 		Store: outStore,
 	}

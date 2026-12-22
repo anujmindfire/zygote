@@ -4,8 +4,11 @@ package journal
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 	"math/rand"
 	"net/http"
 	"net/http/httputil"
@@ -120,6 +123,9 @@ func ToolReplay(r *Replayer, name, key string) ([]byte, error) {
 	return r.Replay("tool:"+name, key)
 }
 
+// MaxHTTPResponseBytes bounds the maximum HTTP response size buffered during recording.
+const MaxHTTPResponseBytes = 32 << 20 // 32 MiB
+
 // ReplayRoundTripper intercepts HTTP requests and replays recorded responses.
 type ReplayRoundTripper struct {
 	next     http.RoundTripper
@@ -142,7 +148,26 @@ func WrapHTTPClient(client *http.Client, recorder *Recorder, replayer *Replayer)
 
 // RoundTrip executes the HTTP request or replays a recorded response.
 func (rt *ReplayRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if rt.replayer == nil && rt.recorder == nil {
+		return nil, errors.New("ReplayRoundTripper requires either a recorder or a replayer")
+	}
+
 	key := fmt.Sprintf("%s %s", req.Method, req.URL.String())
+	if req.Body != nil {
+		bodyBytes, err := io.ReadAll(io.LimitReader(req.Body, MaxHTTPResponseBytes+1))
+		_ = req.Body.Close()
+		if err != nil {
+			return nil, fmt.Errorf("reading request body: %w", err)
+		}
+		if len(bodyBytes) > MaxHTTPResponseBytes {
+			return nil, fmt.Errorf("request body exceeds maximum size of %d bytes", MaxHTTPResponseBytes)
+		}
+		req.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		if len(bodyBytes) > 0 {
+			sum := sha256.Sum256(bodyBytes)
+			key = fmt.Sprintf("%s body:%x", key, sum[:8])
+		}
+	}
 
 	if rt.replayer != nil {
 		data, err := rt.replayer.Replay("http", key)
@@ -167,6 +192,17 @@ func (rt *ReplayRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 			return nil, err
 		}
 
+		if res.Body != nil {
+			limited, err := io.ReadAll(io.LimitReader(res.Body, MaxHTTPResponseBytes+1))
+			if err != nil {
+				return nil, fmt.Errorf("reading response body: %w", err)
+			}
+			if len(limited) > MaxHTTPResponseBytes {
+				return nil, fmt.Errorf("response body exceeds maximum size of %d bytes", MaxHTTPResponseBytes)
+			}
+			res.Body = io.NopCloser(bytes.NewReader(limited))
+		}
+
 		dump, err := httputil.DumpResponse(res, true)
 		if err != nil {
 			return nil, err
@@ -181,26 +217,44 @@ func (rt *ReplayRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 	return http.ReadResponse(bufio.NewReader(buf), req)
 }
 
-// WrapRand seeds a random number generator deterministically.
-func WrapRand(recorder *Recorder, replayer *Replayer) *rand.Rand {
-	var seed int64
+// WrapRandSafe seeds a deterministic random number generator without panicking on errors.
+func WrapRandSafe(recorder *Recorder, replayer *Replayer) (*rand.Rand, error) {
+	if replayer == nil && recorder == nil {
+		return nil, errors.New("WrapRandSafe requires either a recorder or a replayer")
+	}
 
+	var seed int64
 	if replayer != nil {
 		data, err := replayer.Replay("rand", "seed")
 		if err != nil {
-			panic(err)
+			return nil, err
 		}
-		seed = int64(data[0]) | int64(data[1])<<8 | int64(data[2])<<16 | int64(data[3])<<24 | int64(data[4])<<32 | int64(data[5])<<40 | int64(data[6])<<48 | int64(data[7])<<56
+		if len(data) < 8 {
+			return nil, fmt.Errorf("invalid recorded rand seed length: expected 8 bytes, got %d", len(data))
+		}
+		seed = int64(binary.LittleEndian.Uint64(data[:8])) //nolint:gosec // recorded int64 seed bit-pattern
 	} else {
 		seed = rand.Int63() //nolint:gosec // non-cryptographic PRNG seed recorded for deterministic replay
 
 		var data [8]byte
 		binary.LittleEndian.PutUint64(data[:], uint64(seed)) //nolint:gosec // seed from rand.Int63 is non-negative
 
-		_, _ = recorder.Record("rand", "seed", func() ([]byte, error) {
+		if _, err := recorder.Record("rand", "seed", func() ([]byte, error) {
 			return data[:], nil
-		})
+		}); err != nil {
+			return nil, err
+		}
 	}
 
-	return rand.New(rand.NewSource(seed)) //nolint:gosec // deterministic PRNG required for replayability
+	return rand.New(rand.NewSource(seed)), nil //nolint:gosec // deterministic PRNG required for replayability
+}
+
+// WrapRand seeds a random number generator deterministically.
+// Prefer WrapRandSafe when error handling is desired.
+func WrapRand(recorder *Recorder, replayer *Replayer) *rand.Rand {
+	r, err := WrapRandSafe(recorder, replayer)
+	if err != nil {
+		panic(err)
+	}
+	return r
 }

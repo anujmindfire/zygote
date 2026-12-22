@@ -16,14 +16,25 @@ export class ZygoteClient {
     private idCounter = 0;
     private pendingRequests = new Map<number, { resolve: (val: any) => void, reject: (err: any) => void }>();
     private rl: readline.Interface;
+    private output: NodeJS.WritableStream;
+    private closed = false;
 
-    constructor() {
+    constructor(input: NodeJS.ReadableStream = process.stdin, output: NodeJS.WritableStream = process.stdout) {
+        this.output = output;
         this.rl = readline.createInterface({
-            input: process.stdin,
+            input,
             terminal: false
         });
 
         this.rl.on('line', (line) => this.handleLine(line));
+        this.rl.on('close', () => {
+            this.closed = true;
+            const err = new Error('Zygote harness stream closed unexpectedly (EOF)');
+            for (const [id, pending] of this.pendingRequests.entries()) {
+                this.pendingRequests.delete(id);
+                pending.reject(err);
+            }
+        });
     }
 
     private handleLine(line: string) {
@@ -49,6 +60,9 @@ export class ZygoteClient {
     }
 
     private async call(method: string, params: any): Promise<any> {
+        if (this.closed) {
+            throw new Error('Zygote harness client is closed');
+        }
         this.idCounter++;
         const reqId = this.idCounter;
 
@@ -63,7 +77,7 @@ export class ZygoteClient {
             this.pendingRequests.set(reqId, { resolve, reject });
 
             try {
-                process.stdout.write(JSON.stringify(req) + '\n');
+                this.output.write(JSON.stringify(req) + '\n');
             } catch (e) {
                 this.pendingRequests.delete(reqId);
                 reject(new Error(`Failed to write to zygote harness: ${e}`));
@@ -105,6 +119,7 @@ export class ZygoteClient {
     }
 
     close() {
+        this.closed = true;
         this.rl.close();
     }
 }

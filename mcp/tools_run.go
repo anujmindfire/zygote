@@ -261,9 +261,6 @@ func (s *session) runFork(ctx context.Context, _ *mcpsdk.CallToolRequest, in Run
 	if err != nil {
 		return nil, RunForkOutput{}, err
 	}
-	if err := s.rejectSymlinks(abs); err != nil {
-		return nil, RunForkOutput{}, err
-	}
 
 	world := vfs.Fork(s.store, snap)
 	files := 0
@@ -310,12 +307,17 @@ func (s *session) runExport(_ context.Context, _ *mcpsdk.CallToolRequest, in Run
 	if err != nil {
 		return nil, RunExportOutput{}, err
 	}
-	policyPath := filepath.Join(s.dir, ".zygote", "redact.yaml")
-	if in.Policy != "" {
-		policyPath, err = s.resolve(in.Policy)
-		if err != nil {
-			return nil, RunExportOutput{}, err
+	policyRel := in.Policy
+	if policyRel == "" {
+		relDir, relErr := filepath.Rel(s.root, s.dir)
+		if relErr != nil {
+			return nil, RunExportOutput{}, relErr
 		}
+		policyRel = filepath.Join(relDir, ".zygote", "redact.yaml")
+	}
+	policyPath, err := s.resolve(policyRel)
+	if err != nil {
+		return nil, RunExportOutput{}, err
 	}
 
 	policy, err := redact.LoadPolicy(policyPath)
