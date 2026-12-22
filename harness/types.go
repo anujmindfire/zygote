@@ -42,24 +42,51 @@ type HandshakeParams struct {
 
 // HandshakeResult payload.
 type HandshakeResult struct {
-	Version int `json:"version"`
+	Version int    `json:"version"`
+	Mode    string `json:"mode,omitempty"`
 }
 
 // EffectParams payload.
 type EffectParams struct {
-	Op    string `json:"op"`
-	Key   string `json:"key"`
-	Value []byte `json:"value,omitempty"` // populated on record
+	Op       string `json:"op"`
+	Key      string `json:"key"`
+	Value    []byte `json:"value,omitempty"` // populated on record
+	Chunks   []int  `json:"chunks,omitempty"`
+	Actor    string `json:"actor,omitempty"`
+	ThreadID string `json:"thread_id,omitempty"` // alias for actor
+}
+
+// GetActor returns the actor identifier, falling back to thread_id when actor is empty.
+// When both actor and thread_id are non-empty, actor takes precedence.
+func (p *EffectParams) GetActor() string {
+	if p.Actor != "" {
+		return p.Actor
+	}
+	return p.ThreadID
 }
 
 // EffectResult payload.
 type EffectResult struct {
-	Value []byte `json:"value"`
+	Value  []byte `json:"value"`
+	Chunks []int  `json:"chunks,omitempty"`
+	Mode   string `json:"mode,omitempty"`
 }
 
 // StepParams payload.
 type StepParams struct {
-	Name string `json:"name"`
+	Name     string `json:"name"`
+	Actor    string `json:"actor,omitempty"`
+	ThreadID string `json:"thread_id,omitempty"` // alias for actor
+	ParentID *int   `json:"parent_id,omitempty"`
+}
+
+// GetActor returns the actor identifier, falling back to thread_id when actor is empty.
+// When both actor and thread_id are non-empty, actor takes precedence.
+func (p *StepParams) GetActor() string {
+	if p.Actor != "" {
+		return p.Actor
+	}
+	return p.ThreadID
 }
 
 // StepResult payload.
@@ -67,4 +94,5 @@ type StepResult struct {
 	Match    bool   `json:"match"`
 	Expected string `json:"expected"`
 	Actual   string `json:"actual"`
+	Mode     string `json:"mode,omitempty"`
 }

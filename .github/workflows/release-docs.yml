@@ -1,0 +1,81 @@
+name: Release Docs
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: "Build Docusaurus Documentation"
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        working-directory: apps/docs
+        run: npm ci
+
+      - name: Typecheck documentation
+        working-directory: apps/docs
+        run: npm run typecheck
+
+      - name: Build Docusaurus
+        working-directory: apps/docs
+        env:
+          DOCS_SITE_OWNER: ${{ github.repository_owner }}
+          DOCS_REPO_NAME: ${{ github.event.repository.name }}
+        run: npm run build
+
+      - name: Set Git user
+        run: |
+          git config --local user.email "github-actions@github.com"
+          git config --local user.name "GitHub Actions"
+
+      - name: Deploy to gh-pages branch
+        run: |
+          test -f apps/docs/build/index.html
+
+          BUILD_DIR=$(mktemp -d)
+          trap 'rm -rf "$BUILD_DIR"' EXIT
+
+          cp -a apps/docs/build/. "$BUILD_DIR/"
+
+          if git show-ref --verify --quiet refs/remotes/origin/gh-pages; then
+            git checkout -B gh-pages origin/gh-pages
+          else
+            git checkout --orphan gh-pages
+          fi
+
+          git rm -rf --ignore-unmatch .
+          git clean -ffdx
+
+          cp -a "$BUILD_DIR/." .
+          touch .nojekyll
+
+          git add -A
+
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(docs): update documentation build"
+            git push origin gh-pages
+            echo "Documentation deployed to gh-pages"
+          else
+            echo "No changes to commit"
+          fi

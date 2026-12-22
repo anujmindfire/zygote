@@ -1,0 +1,42 @@
+title = "zygote-gitleaks-rules"
+[[rules]]
+id = "aws-access-token"
+description = "AWS Access Key"
+regex = '''(?:A3T[A-Z0-9]|AKIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ASIA)[A-Z0-9]{16}'''
+tags = ["key", "AWS"]
+
+[[rules]]
+id = "stripe-secret-key"
+description = "Stripe Secret Key"
+regex = '''(?i)sk_(live|test)_[0-9a-zA-Z]{24}'''
+tags = ["key", "Stripe"]
+
+[[rules]]
+id = "rsa-private-key"
+description = "PEM Private Key Block"
+regex = '''(?s)-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----.*?(?:-----END (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----|\z)'''
+tags = ["key", "PEM", "RSA"]
+
+[[rules]]
+id = "pgp-private-key"
+description = "PGP Private Key Block"
+regex = '''(?s)-----BEGIN PGP PRIVATE KEY BLOCK-----.*?(?:-----END PGP PRIVATE KEY BLOCK-----|\z)'''
+tags = ["key", "PGP"]
+
+[[rules]]
+id = "github-pat"
+description = "GitHub Personal Access Token"
+regex = '''(?:ghp|gho|ghu|ghs|ghr)_[0-9A-Za-z_]{36}'''
+tags = ["key", "GitHub"]
+
+[[rules]]
+id = "anthropic-api-key"
+description = "Anthropic API Key"
+regex = '''sk-ant-api03-[0-9A-Za-z_-]{20,}'''
+tags = ["key", "Anthropic"]
+
+[[rules]]
+id = "openai-api-key"
+description = "OpenAI API Key"
+regex = '''sk-(?:proj-)?[0-9A-Za-z]{20,}'''
+tags = ["key", "OpenAI"]

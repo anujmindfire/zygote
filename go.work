@@ -1,0 +1,11 @@
+go 1.26.10
+
+use (
+	.
+	./source/agentos
+	./source/daytona
+	./source/e2b
+	./source/oci
+)
+
+replace github.com/mindfiredigital/zygote v0.1.0 => .
