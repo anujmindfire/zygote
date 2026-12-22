@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mindfire-test/zygote/source"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/source"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 const (

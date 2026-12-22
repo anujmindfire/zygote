@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 func TestVerifyAndReachable(t *testing.T) {

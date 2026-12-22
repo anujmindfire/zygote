@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mindfire-test/zygote/journal"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/journal"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 // DefaultSpillThreshold is the effect value size in bytes above which export stores the value in the object CAS.

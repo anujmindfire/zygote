@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mindfire-test/zygote/harness"
-	"github.com/mindfire-test/zygote/trace"
+	"github.com/mindfiredigital/zygote/harness"
+	"github.com/mindfiredigital/zygote/trace"
 )
 
 func chunkedLine(t *testing.T, id int, op, key, value string, chunks []int) string {

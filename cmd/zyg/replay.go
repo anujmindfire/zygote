@@ -13,8 +13,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mindfire-test/zygote/journal"
-	"github.com/mindfire-test/zygote/trace"
+	"github.com/mindfiredigital/zygote/journal"
+	"github.com/mindfiredigital/zygote/trace"
 )
 
 type replayOptions struct {

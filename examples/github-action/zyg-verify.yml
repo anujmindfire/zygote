@@ -18,7 +18,7 @@ jobs:
           node-version: "22"
       - run: npm ci
 
-      - uses: mindfire-test/zygote@<ref>
+      - uses: mindfiredigital/zygote@<ref>
         with:
           corpus: recordings
           agent: node agent.js

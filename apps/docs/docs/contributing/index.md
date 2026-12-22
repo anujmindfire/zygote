@@ -27,13 +27,13 @@ We want everyone to feel welcome and supported here. Please keep all discussions
 
 ### Reporting Issues
 
-If you experience or witness unacceptable behavior, please report it in the [Zygote repository](https://github.com/mindfire-test/zygote/issues). Every report is reviewed promptly and fairly.
+If you experience or witness unacceptable behavior, please report it in the [Zygote repository](https://github.com/mindfiredigital/zygote/issues). Every report is reviewed promptly and fairly.
 
 ## Getting Started
 
 ### 1. Fork and Clone
 
-Fork the [Zygote repository](https://github.com/mindfire-test/zygote) on GitHub, then clone your fork:
+Fork the [Zygote repository](https://github.com/mindfiredigital/zygote) on GitHub, then clone your fork:
 
 ```bash
 git clone https://github.com/YOUR_USERNAME/zygote.git
@@ -129,4 +129,4 @@ git switch -c feat/my-change
 
 ## License
 
-By contributing to Zygote, you agree that your contributions will be licensed under the [MIT License](https://github.com/mindfire-test/zygote/blob/main/LICENSE).
+By contributing to Zygote, you agree that your contributions will be licensed under the [MIT License](https://github.com/mindfiredigital/zygote/blob/main/LICENSE).

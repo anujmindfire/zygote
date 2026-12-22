@@ -139,4 +139,4 @@ zyg verify recordings/signed.zip --verify-key /tmp/sign.pub
 - **Python SDK:** Full runnable example in [Python SDK](/docs/sdk/python).
 - **TypeScript SDK & Cross-Language Replay:** JS, strict TS, and Python↔TS replay in [TypeScript SDK](/docs/sdk/typescript).
 - **MCP Server:** 10-tool Python MCP client walkthrough in [MCP Integration](/docs/mcp).
-- **GitHub Actions:** Ready-to-use PR workflow in [Corpus, Approvals & CI/CD](/docs/advanced/corpus-approvals-and-ci) and [examples/github-action/zyg-verify.yml](https://github.com/mindfire-test/zygote/blob/main/examples/github-action/zyg-verify.yml).
+- **GitHub Actions:** Ready-to-use PR workflow in [Corpus, Approvals & CI/CD](/docs/advanced/corpus-approvals-and-ci) and [examples/github-action/zyg-verify.yml](https://github.com/mindfiredigital/zygote/blob/main/examples/github-action/zyg-verify.yml).

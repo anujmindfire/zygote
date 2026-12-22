@@ -5,8 +5,9 @@
 **The flight recorder for AI agents.**
 Record any agent run, replay it exactly, fork it at the step where it went wrong.
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/mindfire-test/zygote.svg)](https://pkg.go.dev/github.com/mindfire-test/zygote)
-[![Go Report Card](https://goreportcard.com/badge/github.com/mindfire-test/zygote)](https://goreportcard.com/report/github.com/mindfire-test/zygote)
+[![Docs](https://img.shields.io/badge/docs-mindfiredigital.github.io-c20510.svg)](https://mindfiredigital.github.io/zygote/)
+[![Go Reference](https://pkg.go.dev/badge/github.com/mindfiredigital/zygote.svg)](https://pkg.go.dev/github.com/mindfiredigital/zygote)
+[![Go Report Card](https://goreportcard.com/badge/github.com/mindfiredigital/zygote)](https://goreportcard.com/report/github.com/mindfiredigital/zygote)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Go 1.26.10+](https://img.shields.io/badge/go-1.26.10%2B-00ADD8.svg)
 
@@ -37,10 +38,10 @@ file.
 
 > **Status: v0.x (pre-1.0).** The core library (`vfs`, `journal`, `trace`), the `zyg` CLI,
 > the stdio JSON-RPC harness (with Python and TypeScript clients), redaction,
-> bundle signing/encryption, MCP server, source adapters, and the `spec/v1`
-> conformance suite are implemented and tested under `-race` — see
-> [Project status](#project-status). **Note (SRS §9):** Prior to `v1.0.0`, the
-> bundle and recording format may introduce breaking changes.
+> bundle signing/encryption, MCP server, source adapters, the `spec/v1`
+> conformance suite, and the [documentation website](https://mindfiredigital.github.io/zygote/)
+> are implemented and tested under `-race` — see [Project status](#project-status).
+> **Note:** Prior to `v1.0.0`, the bundle and recording format may introduce breaking changes.
 
 ---
 
@@ -61,8 +62,9 @@ There is no `git bisect` for agents. That is the gap zygote fills.
 ## What it does
 
 Records what an agent did — every step, the exact state of its world at each
-step, and every nondeterministic answer it received — into a single file that
-replays anywhere, offline, with no model API and no network.
+step, and every nondeterministic answer it received — into a single portable `.zip`
+bundle that replays deterministically by substituting recorded harness effects without
+re-calling recorded model APIs.
 
 ```go
 r := trace.Record(store)
@@ -76,8 +78,8 @@ r.Input("checkout", func(w *vfs.World) error {
 })
 
 // Effects: nondeterministic answers. Recorded now, substituted on replay.
-plan, _ := r.Model("plan the fix", callTheModel)
-r.World().WriteFile("PLAN.md", []byte(plan), 0o644)
+plan, _ := r.Recorder().Record("model", "plan the fix", callTheModel)
+r.World().WriteFile("PLAN.md", plan, 0o644)
 r.Step("plan")
 
 trace.ExportFile("run.zip", store, r.Recording())
@@ -97,13 +99,13 @@ err := myAgent(replay)   // same code, zero model calls, no network
 ## Install
 
 ```bash
-go get github.com/mindfire-test/zygote
+go get github.com/mindfiredigital/zygote
 ```
 
 Or run the end-to-end demonstration without installing anything:
 
 ```bash
-git clone https://github.com/mindfire-test/zygote && cd zygote
+git clone https://github.com/mindfiredigital/zygote && cd zygote
 go test -race ./...
 go run ./cmd/zygdemo
 ```
@@ -140,9 +142,9 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4        # whatever runtime your agent needs
-      - uses: mindfire-test/zygote@<ref>
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v5        # whatever runtime your agent needs
+      - uses: mindfiredigital/zygote@<ref>
         with:
           corpus: recordings
           agent: node agent.js
@@ -243,8 +245,8 @@ buried.
   *detects* it as divergence with no corresponding code change, which is itself
   a useful bug report.
 - **Concurrency & Multi-Actor Runs.** Multi-agent runs and parallel tools are
-  supported via per-actor journal streams and recorded interleaving schedules
-  (FR-8.6, OD-4). Concurrent actors submit effects tagged with actor identifiers;
+  supported via per-actor journal streams and recorded interleaving schedules.
+  Concurrent actors submit effects tagged with actor identifiers;
   the deterministic replay scheduler coordinates effect substitution according to
   the recorded interleaving sequence.
 - **Adapters have honest fidelity tiers.** Tier A captures every file at any
@@ -287,7 +289,7 @@ On a 4 vCPU reference node, `go test -race ./...` green.
 
 ## CLI reference
 
-Build the CLI with `make build` (`bin/zyg`) or `go install github.com/mindfire-test/zygote/cmd/zyg@latest`.
+Build the CLI with `make build` (`bin/zyg`) or `go install github.com/mindfiredigital/zygote/cmd/zyg@latest`.
 
 Global flags available on all commands: `--identity-file <path>` (or `ZYG_IDENTITY_FILE`), `-v`/`--verbose` (structured `log/slog` debug logs on `stderr`), and `--version`.
 
@@ -305,7 +307,7 @@ zyg record --dir ./repo --agent "python3 $(pwd)/agents/agent.py" -o run.zip \
   [--auto-step] [--compress] [--sign --key signing.key] \
   [--encrypt --recipient <age-pubkey> | --recipients-file <file> | --passphrase]
 
-# Replay a bundle offline (exact match, JSON output, signature verification, what-if substitution)
+# Replay a bundle deterministically (exact match, JSON output, signature verification, what-if substitution)
 zyg replay run.zip --agent "python3 $(pwd)/agents/agent.py" \
   [--json] [--verify-key signing.pub] [--substitute <seq>=<file>]
 
@@ -326,7 +328,7 @@ zyg verify --corpus ./recordings --agent ./my-agent \
   [--json] [--markdown report.md] [--timeout 5m] [-j 8]
 ```
 
-> **Approvals matching scope (FR-5.9):** `version: 1` approvals in `.zygote/approvals.yaml` match on `(recording, step, class)`. They do not pin a specific expected/actual world hash, so a subsequent different world-hash divergence at the same `(recording, step, class)` will also be marked approved until the recording is re-baselined or the approval entry is removed.
+> **Approvals matching scope:** `version: 1` approvals in `.zygote/approvals.yaml` match on `(recording, step, class)`. They do not pin a specific expected/actual world hash, so a subsequent different world-hash divergence at the same `(recording, step, class)` will also be marked approved until the recording is re-baselined or the approval entry is removed.
 
 ### Inspect, diff, fork & redact
 
@@ -369,12 +371,11 @@ Run `zyg <command> --help` for full flag details and exit codes.
 
 | | |
 |---|---|
+| [Documentation Website](https://mindfiredigital.github.io/zygote/) | Guides, CLI reference, SDKs (Go, Python, TypeScript), MCP integration, security, and examples |
 | [spec/v1/SPEC.md](spec/v1/SPEC.md) | Format specification (v1): canonical trees, `trace.json` schema, bundle layout, harness protocol, divergence taxonomy, exit codes |
-| [docs/threat-model.md](docs/threat-model.md) | Security threat model and trust boundaries |
-| [docs/concurrency-design.md](docs/concurrency-design.md) | Multi-actor concurrency and deterministic replay scheduler design |
 | [SECURITY.md](SECURITY.md) | Vulnerability reporting policy |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Local setup, hooks, Makefile targets, and contribution guidelines |
-| [pkg.go.dev](https://pkg.go.dev/github.com/mindfire-test/zygote) | Go API reference |
+| [pkg.go.dev](https://pkg.go.dev/github.com/mindfiredigital/zygote) | Go API reference |
 
 ## Contributing
 

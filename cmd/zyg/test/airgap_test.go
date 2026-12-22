@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mindfire-test/zygote/journal"
+	"github.com/mindfiredigital/zygote/journal"
 )
 
 type panicTransport struct{}

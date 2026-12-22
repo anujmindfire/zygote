@@ -15,7 +15,7 @@ Because all SDKs speak the exact same wire format, a bundle recorded by a Python
 
 | SDK | Package / Module | Runtime Requirement | What's Included |
 |---|---|---|---|
-| **Go Library** | `github.com/mindfire-test/zygote` | Go `1.26.10+` | Full API: `vfs`, `journal`, `trace`, `harness`, `mcp`, and runtime adapters |
+| **Go Library** | `github.com/mindfiredigital/zygote` | Go `1.26.10+` | Full API: `vfs`, `journal`, `trace`, `harness`, `mcp`, and runtime adapters |
 | **Python SDK** | `zygote-harness` (`clients/python`) | Python `>= 3.7` (zero runtime deps) | `ZygoteClient` (`handshake`, `effect`, `step`, `close`), `HarnessError` |
 | **TypeScript SDK** | `zygote-harness` (`clients/typescript`) | Node.js `>= 20`, TypeScript `5+` (zero runtime deps) | `ZygoteClient` (`handshake`, `effect`, `step`, `close`), `HarnessError` |
 

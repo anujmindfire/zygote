@@ -99,8 +99,8 @@ jobs:
           python-version: '3.12'
       - name: Install zyg CLI
         env:
-          RELEASE_OWNER: anujmindfire # update to mindfiredigital after official release
-          ZYG_VERSION: v0.1.0-rc.2
+          RELEASE_OWNER: mindfiredigital
+          ZYG_VERSION: v0.1.0 # replace with the release tag you want to pin
         run: |
           BASE="https://github.com/${RELEASE_OWNER}/zygote/releases/download/${ZYG_VERSION}"
           curl -fsSLO "${BASE}/zygote_Linux_x86_64.tar.gz"

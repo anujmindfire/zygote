@@ -9,10 +9,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/mindfire-test/zygote/journal"
-	"github.com/mindfire-test/zygote/source/localdir"
-	"github.com/mindfire-test/zygote/trace"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/journal"
+	"github.com/mindfiredigital/zygote/source/localdir"
+	"github.com/mindfiredigital/zygote/trace"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 func main() {

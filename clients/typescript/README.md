@@ -1,12 +1,12 @@
 # zygote-harness (TypeScript / Node.js)
 
-TypeScript and Node.js client for the [Zygote](https://github.com/mindfire-test/zygote) JSON-RPC 2.0 stdio harness.
+TypeScript and Node.js client for the [Zygote](https://github.com/mindfiredigital/zygote) JSON-RPC 2.0 stdio harness.
 Record nondeterministic agent effects once, replay them deterministically offline, and detect divergence at the exact step.
 
 ## Requirements
 
 - **Runtime:** Node.js `>= 20` (zero runtime dependencies; tested on Node.js 22)
-- **CLI:** `zyg` binary from the [Zygote repository](https://github.com/mindfire-test/zygote)
+- **CLI:** `zyg` binary from the [Zygote repository](https://github.com/mindfiredigital/zygote)
 
 ## Installation
 
@@ -79,9 +79,10 @@ zyg verify run.zip
 
 ## Links
 
-- Repository: https://github.com/mindfire-test/zygote
-- Format & Harness Specification: https://github.com/mindfire-test/zygote/blob/main/spec/v1/SPEC.md
-- Issue Tracker: https://github.com/mindfire-test/zygote/issues
+- Documentation: https://mindfiredigital.github.io/zygote/docs/sdk/typescript
+- Repository: https://github.com/mindfiredigital/zygote
+- Format & Harness Specification: https://github.com/mindfiredigital/zygote/blob/main/spec/v1/SPEC.md
+- Issue Tracker: https://github.com/mindfiredigital/zygote/issues
 
 ## License
 

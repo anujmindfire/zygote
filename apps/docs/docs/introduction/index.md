@@ -90,7 +90,7 @@ zyg fork run.zip 1 --into ./restored-step-1
 | Area | Supported |
 |---|---|
 | **CLI binaries (`zyg`)** | Linux (`amd64`, `arm64`), macOS (`x86_64`, `arm64`), Windows (`x86_64`, `arm64`) |
-| **Go library** | Go `1.26.10+` (`github.com/mindfire-test/zygote`) |
+| **Go library** | Go `1.26.10+` (`github.com/mindfiredigital/zygote`) |
 | **Python SDK (`zygote-harness`)** | Python `>= 3.7` (zero external dependencies) |
 | **TypeScript SDK (`zygote-harness`)** | Node.js `>= 20`, TypeScript `5+` (zero runtime dependencies) |
 | **MCP server (`zyg mcp`)** | Model Context Protocol over stdio (10 confined tools) |

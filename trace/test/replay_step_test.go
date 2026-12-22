@@ -4,9 +4,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/mindfire-test/zygote/journal"
-	"github.com/mindfire-test/zygote/trace"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/journal"
+	"github.com/mindfiredigital/zygote/trace"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 func wantDivergence(t *testing.T, err error, class journal.DivergenceClass, step int) {

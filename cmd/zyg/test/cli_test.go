@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mindfire-test/zygote/trace"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/trace"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 func buildZygBinary(t *testing.T) string {

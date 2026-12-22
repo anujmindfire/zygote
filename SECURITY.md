@@ -1,33 +1,34 @@
 # Security Policy
 
-## Reporting a Vulnerability
-
-Please do **not** open a public GitHub issue for security vulnerabilities.
-
-Instead, report vulnerabilities using one of the following private channels:
-
-1. **GitHub Security Advisories (preferred):** [Open a private security advisory](https://github.com/mindfire-test/zygote/security/advisories/new) on `mindfire-test/zygote`.
-2. **Email:** Send an encrypted or plain-text report to **security@mindfiresolutions.com** with the subject `[zygote security] <short summary>`.
-
-Include as much of the following as possible:
-
-- Affected version / commit SHA and component (`vfs`, `trace`, `harness`, `cmd/zyg`, `source/*`, etc.).
-- Minimal reproduction steps or proof-of-concept bundle/input.
-- Expected vs. actual security impact.
-
-## Response Timeline
-
-- **Acknowledgment:** within 2 business days.
-- **Initial triage & severity assessment:** within 5 business days.
-- **Fix & coordinated disclosure:** we aim to publish a patched release and advisory within 30 days for High/Critical issues, crediting reporters unless anonymity is requested.
-
 ## Supported Versions
 
-Security fixes are applied to the latest release on `main` / `development`.
+`zygote` maintains security support for the current release series.
 
-## Trust Boundaries
+| Version | Supported          |
+| ------- | ------------------ |
+| v0.x    | :white_check_mark: |
+| main    | :white_check_mark: |
 
-- **Bundles (`*.zip`) are untrusted input:** `zyg` validates archive paths, entry counts, uncompressed sizes, BLAKE3 hashes, and optional Ed25519 signatures before trusting bundle contents.
-- **`--agent` is trusted input only:** `zyg record`, `zyg replay`, and `zyg verify` execute the `--agent` string through `sh -c`. Never pass untrusted user input or untrusted PR-controlled values to `--agent`.
+## Reporting a Vulnerability
 
-See [docs/threat-model.md](docs/threat-model.md) for the full threat model.
+The `zygote` team takes the security of our software seriously. If you discover a security vulnerability, please report it responsibly through the repository issue tracker at [https://github.com/mindfiredigital/zygote/issues](https://github.com/mindfiredigital/zygote/issues) without including live credentials, private keys, or sensitive customer data.
+
+### Information to Include
+
+To help us triage and resolve the issue quickly, please include as much of the following information as possible:
+
+- **Type of issue**: (e.g. credential leakage, path traversal, symlink escape, zip/zstd decompression bomb, signature verification bypass, redaction bypass, race condition).
+- **Reproduction steps**: A minimal reproducible example, test case, or step-by-step instructions.
+- **Affected versions**: The version, release tag, or commit hash where the vulnerability was observed.
+- **Potential impact**: What an attacker could achieve by exploiting the vulnerability.
+- **Suggested mitigation**: Proposed patch or temporary workaround (if available).
+
+### Response & Handling Process
+
+- **Acknowledgement**: We will acknowledge receipt of your vulnerability report within 48 hours.
+- **Assessment**: We will assess the severity and impact within 5 business days.
+- **Fix & Disclosure**: Once a fix is verified, we will publish a patch release with release notes crediting reporters unless anonymity is requested.
+
+### Non-Security Inquiries and General Bugs
+
+For normal bugs, documentation questions, and feature requests, please open a standard issue at [https://github.com/mindfiredigital/zygote/issues](https://github.com/mindfiredigital/zygote/issues).

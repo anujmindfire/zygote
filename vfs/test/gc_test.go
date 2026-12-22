@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 func TestGC_MemStore(t *testing.T) {

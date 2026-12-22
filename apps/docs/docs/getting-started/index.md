@@ -17,7 +17,7 @@ Get the `zyg` CLI installed in a couple of minutes, then run a quick recording a
 
 ## Install from GitHub Releases
 
-Prebuilt static binaries are currently available as a **personal-fork prerelease** (`v0.1.0-rc.2`) on [`anujmindfire/zygote`](https://github.com/anujmindfire/zygote/releases/tag/v0.1.0-rc.2). Once the official `mindfiredigital/zygote` release is live, just update `RELEASE_OWNER` and `VERSION`.
+Download the prebuilt static binary for your OS and architecture along with `checksums.txt` from [GitHub Releases](https://github.com/mindfiredigital/zygote/releases):
 
 | OS | Architecture | Archive |
 |---|---|---|
@@ -32,8 +32,8 @@ Prebuilt static binaries are currently available as a **personal-fork prerelease
 ### Linux
 
 ```bash
-RELEASE_OWNER="anujmindfire" # update to mindfiredigital after official release
-VERSION="v0.1.0-rc.2"
+RELEASE_OWNER="mindfiredigital"
+VERSION="v0.1.0" # replace with the release tag you want to install
 ARCH="x86_64" # or arm64
 BASE="https://github.com/${RELEASE_OWNER}/zygote/releases/download/${VERSION}"
 
@@ -51,8 +51,8 @@ export PATH="$HOME/.local/bin:$PATH"
 ### macOS
 
 ```bash
-RELEASE_OWNER="anujmindfire" # update to mindfiredigital after official release
-VERSION="v0.1.0-rc.2"
+RELEASE_OWNER="mindfiredigital"
+VERSION="v0.1.0" # replace with the release tag you want to install
 ARCH="arm64" # or x86_64 for Intel Macs
 BASE="https://github.com/${RELEASE_OWNER}/zygote/releases/download/${VERSION}"
 
@@ -68,8 +68,8 @@ sudo mv zyg /usr/local/bin/zyg
 ### Windows (PowerShell)
 
 ```powershell
-$ReleaseOwner = "anujmindfire" # update to mindfiredigital after official release
-$Version = "v0.1.0-rc.2"
+$ReleaseOwner = "mindfiredigital"
+$Version = "v0.1.0" # replace with the release tag you want to install
 $Arch = "x86_64" # or arm64
 $Base = "https://github.com/$ReleaseOwner/zygote/releases/download/$Version"
 
@@ -88,7 +88,7 @@ $env:PATH = "$HOME\bin;$env:PATH"
 ## Build from Source
 
 ```bash
-git clone https://github.com/mindfire-test/zygote.git
+git clone https://github.com/mindfiredigital/zygote.git
 cd zygote
 go build -o ./bin/zyg ./cmd/zyg
 export PATH="$(pwd)/bin:$PATH"

@@ -7,9 +7,9 @@ import (
 	"maps"
 	"path"
 
-	"github.com/mindfire-test/zygote/internal/redact"
-	"github.com/mindfire-test/zygote/journal"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/internal/redact"
+	"github.com/mindfiredigital/zygote/journal"
+	"github.com/mindfiredigital/zygote/vfs"
 	"lukechampine.com/blake3"
 )
 

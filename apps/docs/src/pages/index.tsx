@@ -168,7 +168,7 @@ function HomepageHeader(): ReactNode {
           </Link>
           <a
             className={styles.buttonSecondary}
-            href="https://github.com/mindfire-test/zygote"
+            href="https://github.com/mindfiredigital/zygote"
             target="_blank"
             rel="noopener noreferrer">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">

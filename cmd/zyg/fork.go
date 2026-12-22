@@ -4,8 +4,8 @@ import (
 	"context"
 	"strconv"
 
-	"github.com/mindfire-test/zygote/source/localdir"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/source/localdir"
+	"github.com/mindfiredigital/zygote/vfs"
 	"github.com/spf13/cobra"
 )
 

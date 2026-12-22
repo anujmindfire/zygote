@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"testing"
 
-	"github.com/mindfire-test/zygote/internal/compress"
+	"github.com/mindfiredigital/zygote/internal/compress"
 )
 
 func TestZstdRoundTrip(t *testing.T) {

@@ -15,8 +15,8 @@ import (
 	sdk "github.com/daytona/clients/sdk-go/pkg/daytona"
 	"github.com/daytona/clients/sdk-go/pkg/types"
 
-	"github.com/mindfire-test/zygote/source"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/source"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 const defaultOpTimeout = 5 * time.Minute

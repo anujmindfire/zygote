@@ -249,7 +249,7 @@ CAS objects stored on disk (`DiskStore`) or bundled in `run.zip` may optionally 
 
 ### 4.4 Extensions: Content-Defined Chunking (CDC), Multi-Run Archives & Encryption
 - **CDC Large Files (FR-1.12):** Files ≥ 256 KiB may be stored as a chunk manifest blob prefixed with the 5-byte magic header `ZYGC\x01` followed by big-endian `uint32` chunk count and `N × 32`-byte BLAKE3 chunk hashes. Readers reassemble chunks transparently up to `MaxChunkedFileSize` (256 MiB).
-- **Multi-Run Archives (FR-4.9):** `zyg merge` produces a zip containing `runs.json` (`{"version":1,"format":"zygote-multi-run","runs":[{"name":"...","manifest":"runs/<name>/trace.json"}]}`), per-run manifests `runs/<name>/trace.json` (and optional `runs/<name>/signature`), and a single deduplicated `objects/` store.
+- **Multi-Run Archives:** `zyg merge` produces a zip containing `runs.json` (`{"version":1,"format":"zygote-multi-run","runs":[{"name":"...","manifest":"runs/<name>/trace.json"}]}`), per-run manifests `runs/<name>/trace.json`, and a single deduplicated `objects/` store. Detached Ed25519 signatures on signed input bundles are not preserved across `merge`/`split`.
 - **Bundle Encryption (FR-9.6):** Bundles may be wrapped as standard `age` (`age-encryption.org/v1`) X25519 or scrypt ciphertexts; decrypted bytes are bounded by `maxZipTotalBytes` (1 GiB).
 - **Extended Harness RPCs (SRS §5.3):** In addition to core `handshake`, `effect`, and `step`, the stdio JSON-RPC server supports optional `input`, `fs.read`, `fs.write`, `fs.list`, `materialise`, and `done` methods (all failing closed on protocol/handler errors).
 

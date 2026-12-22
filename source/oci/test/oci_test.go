@@ -16,9 +16,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mindfire-test/zygote/source"
-	"github.com/mindfire-test/zygote/source/oci"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/source"
+	"github.com/mindfiredigital/zygote/source/oci"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 type tarEntry struct {

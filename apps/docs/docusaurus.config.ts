@@ -5,8 +5,8 @@ import type * as Preset from '@docusaurus/preset-classic';
 const SITE_OWNER =
   process.env.DOCS_SITE_OWNER ||
   process.env.GITHUB_REPOSITORY_OWNER ||
-  'anujmindfire';
-const REPO_OWNER = process.env.DOCS_REPO_OWNER || 'mindfire-test';
+  'mindfiredigital';
+const REPO_OWNER = process.env.DOCS_REPO_OWNER || 'mindfiredigital';
 const REPO = process.env.DOCS_REPO_NAME || 'zygote';
 const SITE_URL = process.env.DOCS_SITE_URL || `https://${SITE_OWNER}.github.io`;
 const BASE_URL = process.env.DOCS_BASE_URL || `/${REPO}/`;

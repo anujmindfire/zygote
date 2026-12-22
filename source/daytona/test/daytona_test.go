@@ -11,9 +11,9 @@ import (
 
 	"github.com/daytona/clients/sdk-go/pkg/types"
 
-	"github.com/mindfire-test/zygote/source"
-	"github.com/mindfire-test/zygote/source/daytona"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/source"
+	"github.com/mindfiredigital/zygote/source/daytona"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 type fakeFS struct {

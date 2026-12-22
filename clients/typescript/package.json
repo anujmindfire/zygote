@@ -20,14 +20,14 @@
     "json-rpc",
     "harness"
   ],
-  "homepage": "https://github.com/mindfire-test/zygote#readme",
+  "homepage": "https://github.com/mindfiredigital/zygote#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/mindfire-test/zygote.git",
+    "url": "https://github.com/mindfiredigital/zygote.git",
     "directory": "clients/typescript"
   },
   "bugs": {
-    "url": "https://github.com/mindfire-test/zygote/issues"
+    "url": "https://github.com/mindfiredigital/zygote/issues"
   },
   "scripts": {
     "build": "tsc",

@@ -1,8 +1,8 @@
-module github.com/mindfire-test/zygote/source/agentos
+module github.com/mindfiredigital/zygote/source/agentos
 
 go 1.26.10
 
-require github.com/mindfire-test/zygote v0.1.0
+require github.com/mindfiredigital/zygote v0.1.0
 
 require (
 	filippo.io/age v1.3.2 // indirect
