@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Python client for the Zygote JSON-RPC 2.0 Harness"
 readme = "README.md"
 authors = [
-    {name = "Mindfire", email = "oss@mindfire.com"}
+    {name = "Mindfire Digital LLP"}
 ]
 license = "MIT"
 license-files = ["LICENSE"]
@@ -29,7 +29,7 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/mindfire-test/zygote"
-Repository = "https://github.com/mindfire-test/zygote"
-Issues = "https://github.com/mindfire-test/zygote/issues"
-Documentation = "https://github.com/mindfire-test/zygote/blob/main/spec/v1/SPEC.md"
+Homepage = "https://mindfiredigital.github.io/zygote/"
+Repository = "https://github.com/mindfiredigital/zygote"
+Issues = "https://github.com/mindfiredigital/zygote/issues"
+Documentation = "https://mindfiredigital.github.io/zygote/docs/sdk/python"

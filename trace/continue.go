@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/mindfire-test/zygote/journal"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/journal"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 // Metadata keys recorded on bundles produced by partial replay with live continuation (FR-5.10).

@@ -39,9 +39,9 @@ func TestMain(m *testing.M) {
 	}
 	buildArgs := []string{"build"}
 	if os.Getenv("GOCOVERDIR") != "" {
-		buildArgs = append(buildArgs, "-cover", "-coverpkg=github.com/mindfire-test/zygote/cmd/zyg")
+		buildArgs = append(buildArgs, "-cover", "-coverpkg=github.com/mindfiredigital/zygote/cmd/zyg")
 	}
-	buildArgs = append(buildArgs, "-o", zygBinary, "github.com/mindfire-test/zygote/cmd/zyg")
+	buildArgs = append(buildArgs, "-o", zygBinary, "github.com/mindfiredigital/zygote/cmd/zyg")
 	if out, err := exec.CommandContext(context.Background(), "go", buildArgs...).CombinedOutput(); err != nil { //nolint:gosec // test builds the local CLI binary into a temp dir
 		panic("building zyg: " + err.Error() + "\n" + string(out))
 	}

@@ -8,4 +8,4 @@ use (
 	./source/oci
 )
 
-replace github.com/mindfire-test/zygote v0.1.0 => .
+replace github.com/mindfiredigital/zygote v0.1.0 => .

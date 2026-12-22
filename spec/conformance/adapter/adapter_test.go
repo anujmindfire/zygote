@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mindfire-test/zygote/source"
-	"github.com/mindfire-test/zygote/source/conformance"
-	"github.com/mindfire-test/zygote/source/localdir"
+	"github.com/mindfiredigital/zygote/source"
+	"github.com/mindfiredigital/zygote/source/conformance"
+	"github.com/mindfiredigital/zygote/source/localdir"
 )
 
 type specLocalDirFactory struct{}

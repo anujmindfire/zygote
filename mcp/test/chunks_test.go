@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mindfire-test/zygote/mcp"
-	"github.com/mindfire-test/zygote/trace"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/mcp"
+	"github.com/mindfiredigital/zygote/trace"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 func rewriteBundle(t *testing.T, src, dst string, keep func(name string) bool) {

@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mindfire-test/zygote/journal"
+	"github.com/mindfiredigital/zygote/journal"
 	"gopkg.in/yaml.v3"
 )
 

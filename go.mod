@@ -1,4 +1,4 @@
-module github.com/mindfire-test/zygote
+module github.com/mindfiredigital/zygote
 
 go 1.26.10
 

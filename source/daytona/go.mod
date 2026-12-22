@@ -1,10 +1,10 @@
-module github.com/mindfire-test/zygote/source/daytona
+module github.com/mindfiredigital/zygote/source/daytona
 
 go 1.26.10
 
 require (
 	github.com/daytona/clients/sdk-go v0.227.3
-	github.com/mindfire-test/zygote v0.1.0
+	github.com/mindfiredigital/zygote v0.1.0
 )
 
 require (

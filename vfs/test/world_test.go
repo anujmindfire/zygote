@@ -5,7 +5,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 func TestWorld_FS(t *testing.T) {

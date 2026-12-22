@@ -15,7 +15,7 @@ If you discover a security vulnerability, please report it privately rather than
 
 ### How to Report Privately
 
-Follow the private disclosure process in [SECURITY.md](https://github.com/mindfire-test/zygote/blob/main/SECURITY.md).
+Follow the private disclosure process in [SECURITY.md](https://github.com/mindfiredigital/zygote/blob/main/SECURITY.md).
 
 ### What to Include
 
@@ -24,7 +24,7 @@ Follow the private disclosure process in [SECURITY.md](https://github.com/mindfi
 - Affected versions or commits
 - A suggested fix, if you have one
 
-For regular bugs, please open a standard [GitHub issue](https://github.com/mindfire-test/zygote/issues).
+For regular bugs, please open a standard [GitHub issue](https://github.com/mindfiredigital/zygote/issues).
 
 ## Built-In Security Safeguards
 

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mindfire-test/zygote/source"
-	"github.com/mindfire-test/zygote/source/localdir"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/source"
+	"github.com/mindfiredigital/zygote/source/localdir"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 func TestLoad_Exclusions(t *testing.T) {

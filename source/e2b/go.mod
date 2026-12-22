@@ -1,8 +1,8 @@
-module github.com/mindfire-test/zygote/source/e2b
+module github.com/mindfiredigital/zygote/source/e2b
 
 go 1.26.10
 
-require github.com/mindfire-test/zygote v0.1.0
+require github.com/mindfiredigital/zygote v0.1.0
 
 require (
 	github.com/klauspost/compress v1.20.4 // indirect

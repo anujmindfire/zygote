@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/vfs"
 	"github.com/spf13/cobra"
 )
 

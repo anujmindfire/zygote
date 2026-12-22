@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 // TestScale_OneMillionFiles_NFR2_1 verifies SRS NFR-2.1: worlds of 1,000,000 files

@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/mindfire-test/zygote/journal"
+	"github.com/mindfiredigital/zygote/journal"
 )
 
 func TestWrapRandSafe_RecordReplayAndErrors(t *testing.T) {

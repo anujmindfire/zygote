@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mindfire-test/zygote/internal/compress"
+	"github.com/mindfiredigital/zygote/internal/compress"
 	"lukechampine.com/blake3"
 )
 

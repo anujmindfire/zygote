@@ -9,9 +9,9 @@ slug: /specification
 
 Zygote's file formats and protocol are openly specified so other tools can read, verify, or produce compatible bundles. You can find the full specification and test vectors in the repository:
 
-- **Normative Specification:** [spec/v1/SPEC.md](https://github.com/mindfire-test/zygote/blob/main/spec/v1/SPEC.md) (CC-BY-4.0)
-- **JSON Schema:** [spec/v1/schema.json](https://github.com/mindfire-test/zygote/blob/main/spec/v1/schema.json)
-- **Conformance Suite:** [spec/conformance/](https://github.com/mindfire-test/zygote/tree/main/spec/conformance) (`make conformance`)
+- **Normative Specification:** [spec/v1/SPEC.md](https://github.com/mindfiredigital/zygote/blob/main/spec/v1/SPEC.md) (CC-BY-4.0)
+- **JSON Schema:** [spec/v1/schema.json](https://github.com/mindfiredigital/zygote/blob/main/spec/v1/schema.json)
+- **Conformance Suite:** [spec/conformance/](https://github.com/mindfiredigital/zygote/tree/main/spec/conformance) (`make conformance`)
 
 ## Single-Run Bundle Layout
 

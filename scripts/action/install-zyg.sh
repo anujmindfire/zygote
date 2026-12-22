@@ -32,7 +32,7 @@ else
   esac
 
   archive="zygote_${os}_${arch}.tar.gz"
-  base="https://github.com/mindfire-test/zygote/releases/download/${ZYG_VERSION}"
+  base="https://github.com/mindfiredigital/zygote/releases/download/${ZYG_VERSION}"
   work="$(mktemp -d "$RUNNER_TEMP/zyg-download.XXXXXX")"
   curl -fsSL --retry 3 -o "$work/$archive" "$base/$archive"
   curl -fsSL --retry 3 -o "$work/checksums.txt" "$base/checksums.txt"

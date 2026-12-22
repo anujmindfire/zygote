@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/mindfire-test/zygote/journal"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/journal"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 // Input loads external input state into the world via loader and captures it as a

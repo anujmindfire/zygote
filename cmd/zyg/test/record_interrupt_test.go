@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mindfire-test/zygote/trace"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/trace"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 // TestRecordAgentKilledMidRunProducesValidBundle verifies SRS §11.3 and NFR-3.6:
