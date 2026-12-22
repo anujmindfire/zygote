@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunkzygote_docs=self.webpackChunkzygote_docs||[]).push([["8985"],{7093(e){e.exports=JSON.parse('{"name":"docusaurus-plugin-content-docs","id":"default"}')}}]);
