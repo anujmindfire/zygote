@@ -2,6 +2,7 @@ import type { SidebarsConfig } from '@docusaurus/plugin-content-docs';
 
 const sidebars: SidebarsConfig = {
   docsSidebar: [
+    // Getting started & overview
     {
       type: 'doc',
       id: 'introduction/index',
@@ -23,6 +24,13 @@ const sidebars: SidebarsConfig = {
       label: 'Features',
     },
     {
+      type: 'doc',
+      id: 'examples/index',
+      label: 'Examples',
+    },
+
+    // Step-by-step guides
+    {
       type: 'category',
       label: 'User Guides',
       items: [
@@ -38,6 +46,8 @@ const sidebars: SidebarsConfig = {
         'advanced/corpus-approvals-and-ci',
       ],
     },
+
+    // SDKs, CLI & integrations
     {
       type: 'category',
       label: 'SDKs',
@@ -60,33 +70,32 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: 'doc',
-      id: 'storage/index',
-      label: 'Storage and Performance',
-    },
-    {
-      type: 'doc',
       id: 'adapters/index',
       label: 'Runtime Adapters',
     },
+
+    // Production & internals
     {
       type: 'doc',
-      id: 'specification/index',
-      label: 'Specification',
-    },
-    {
-      type: 'doc',
-      id: 'examples/index',
-      label: 'Examples',
-    },
-    {
-      type: 'doc',
-      id: 'troubleshooting/index',
-      label: 'Troubleshooting',
+      id: 'storage/index',
+      label: 'Storage & Performance',
     },
     {
       type: 'doc',
       id: 'security/index',
       label: 'Security',
+    },
+    {
+      type: 'doc',
+      id: 'specification/index',
+      label: 'Bundle Specification',
+    },
+
+    // Help & community
+    {
+      type: 'doc',
+      id: 'troubleshooting/index',
+      label: 'Troubleshooting',
     },
     {
       type: 'doc',

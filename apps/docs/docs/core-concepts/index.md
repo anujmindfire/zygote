@@ -7,61 +7,62 @@ slug: /core-concepts
 
 # Core Concepts
 
-Zygote combines a content-addressed virtual filesystem (`vfs`), an ordered effect log (`journal`), a step/bundle engine (`trace`), and a JSON-RPC 2.0 stdio protocol (`harness`).
+Zygote is built around four simple building blocks: a virtual filesystem (`vfs`) for snapshots, an effect journal (`journal`) for nondeterministic answers, a trace engine (`trace`) for steps and bundles, and a stdio JSON-RPC harness (`harness`) that connects your agent.
 
-## Virtual Filesystem & Content-Addressed Storage
+## Content-Addressed Filesystem (`vfs`)
 
-- **BLAKE3 hashing:** Every file blob and directory tree is addressed by its 32-byte BLAKE3-256 digest (`vfs.Hash`). Identical content always produces the same hash regardless of write order or machine.
-- **Canonical Merkle trees:** A directory is serialized with entries sorted lexicographically by name (`vfs.Tree.Encode`). Changing one file in a 100,000-file world rewrites only the ancestor path (`O(depth)`), sharing every unchanged subtree.
-- **Copy-on-write worlds (`vfs.World`):** A `World` holds a store reference and a single 32-byte root hash.
-- **Immutable snapshots (`vfs.Snapshot`):** Capturing a snapshot (`w.Snapshot()`) or forking a world (`vfs.Fork(store, snap)`) is an `O(1)` struct copy — no file bytes are copied.
+Instead of copying folders every time an agent makes a change, Zygote stores files and directories in a Merkle tree — similar to how Git tracks commits:
 
-## Steps, Checkpoints, and World Hashes
+- **BLAKE3 hashes:** Every file and folder is identified by its 32-byte BLAKE3-256 hash. Identical content always produces the same hash on any machine.
+- **Deterministic directory trees:** Directory entries are always sorted by name before hashing. Updating one file in a 100,000-file workspace only rewrites the folders along its path (`O(depth)`), sharing everything else.
+- **Instant snapshots & forks:** A `vfs.World` just holds a store reference and one 32-byte root hash. Taking a snapshot (`w.Snapshot()`) or forking a world (`vfs.Fork(store, snap)`) is a tiny struct copy — no file bytes are copied.
 
-A **step** is a named checkpoint in a run:
+## Steps and Checkpoints
 
-- Step `0` (`init`) captures the initial workspace state before the agent runs.
-- Each subsequent `step` records its sequence number `n`, `name`, 64-hex-character `root` (world hash), cumulative `effects` count, optional `actor`, and optional `parent_id` for nested step hierarchies.
-- Comparing two steps (`zyg diff run.zip 0 1`) skips any subtree whose hash matches, making diff cost proportional to changed paths.
+A **step** is a named checkpoint during a run:
+
+- **Step `0` (`init`)** captures the starting workspace before your agent runs.
+- Every later step records its number (`n`), `name`, 64-character hex `root` hash, cumulative `effects` count, and optional `actor` / `parent_id` for multi-agent or nested workflows.
+- Because unchanged subtrees share the same hash, `zyg diff run.zip 0 1` skips matching folders instantly and only walks what changed.
 
 ## Effects vs. Inputs
 
-Conflating **effects** and **inputs** is the most common record/replay bug:
+Understanding the difference between **effects** and **inputs** makes record/replay click right away:
 
-| Concept | What it represents | Replay behavior |
+| Concept | What it is | What happens during replay |
 |---|---|---|
-| **Effect** | A nondeterministic answer returned to the agent (model response, clock, HTTP response, tool output) | Substituted from the recorded journal in order; live API is never called |
-| **Input** | External state the agent consumes but did not compute (initial repository, fixture files) | Restored from the bundle's content-addressed snapshot; original directory is never read |
+| **Effect** | An unpredictable answer your agent gets at runtime (LLM reply, HTTP response, clock, tool output) | Served from the recorded journal in order — the recorded API is not called again |
+| **Input** | External files your agent starts with (repository files, fixtures) | Restored from the bundle's snapshot — the original host directory is not read |
 
-## Actors, Nested Steps, and Scheduling
+## Multi-Agent Runs & Scheduling
 
-Multi-agent and concurrent tool runs tag effects and steps with an `actor` identifier and optional `parent_id`:
+When multiple actors or concurrent tools run together, Zygote tags each effect and step with an `actor` name (and optional `parent_id`):
 
-- The harness server dispatches requests onto per-actor FIFO queues so an actor waiting on the replay scheduler does not block other actors.
-- During recording, Zygote captures per-actor sequence numbers and the global interleaving schedule.
-- During replay, `journal.Replayer` enforces `SchedulerStrict` by default, coordinating concurrent actors to match the recorded interleaving order (with timeout protection against deadlocks).
+- The harness gives each actor its own ordered queue so one waiting actor doesn't block others.
+- During recording, Zygote saves both per-actor sequence numbers and the global interleaving order.
+- During replay, `journal.Replayer` coordinates concurrent actors in strict recorded order (with a deadlock timeout).
 
 ## Recording Bundles
 
-A single-run bundle is a standard ZIP archive containing:
+A single-run bundle is a standard `.zip` file containing:
 
-- `trace.json` — manifest with metadata, step list (or nested step tree), and effect entries.
-- `objects/<blake3-hex>` — content-addressed blobs, Merkle trees, CDC chunk manifests, and large spilled effect values (> 32 KiB by default).
-- Optional `signature` entry (detached Ed25519 signature) or outer `age` encryption envelope.
+- `trace.json` — run metadata, step checkpoints, and the effect log.
+- `objects/<blake3-hex>` — deduplicated file blobs, Merkle trees, chunk manifests, and large spilled effect values (`> 32 KiB` by default).
+- Optional `signature` entry (detached Ed25519 signature) or an outer `age` encryption wrapper.
 
-## Divergence Classifications
+## Divergence Classes
 
-When replay does not match the recording, Zygote stops at the first divergence and classifies it (`journal.DivergenceClass`):
+When a replay doesn't match the original recording, Zygote stops at the first difference and labels why:
 
-| Class | Meaning |
+| Class | Plain-English meaning |
 |---|---|
-| `world-mismatch` | Same effects, different world hash at step `N` — agent logic changed |
-| `effect-mismatch` | Agent requested a different `(op, key)` than recorded — prompt or control flow changed |
-| `step-mismatch` | Agent closed a step with a different name than recorded (or stopped early) |
-| `exhausted` | Agent requested more effects or steps than were recorded |
-| `missing-object` | Required content-addressed object is missing from the bundle/store |
-| `uninstrumented` | Divergence caused by nondeterminism outside the recorded boundary |
+| `world-mismatch` | Your agent got the exact same answers, but wrote different files at step `N` — your code changed. |
+| `effect-mismatch` | Your agent asked for a different `(op, key)` than recorded — your prompt or control flow changed. |
+| `step-mismatch` | Your agent closed a step with a different name, or stopped early before finishing all recorded steps. |
+| `exhausted` | Your agent asked for more effects or steps than exist in the recording. |
+| `missing-object` | A required file or tree hash is missing from the bundle. |
+| `uninstrumented` | Divergence came from nondeterminism outside the recorded boundary. |
 
-## Deterministic Execution Boundaries
+## What Replay Verifies (and What It Doesn't)
 
-Zygote verifies instrumented harness effects and recorded virtual filesystem (`vfs.World`) state at each step boundary. Uninstrumented nondeterminism (wall-clock calls, unsynchronized map iteration, or external state) is only detected if it alters an instrumented effect request, step name, or VFS world hash. Direct host filesystem writes, direct network calls, or other side effects performed outside the harness or VFS boundary can occur without detection unless isolated externally.
+Zygote checks everything that passes through the harness or Go `trace` API: recorded effect requests, step names, and virtual filesystem hashes. Uninstrumented randomness (like calling the system clock directly or iterating a map in random order) only shows up if it changes an effect request, step name, or VFS file. Direct writes to the host disk or direct network calls outside the harness can still happen unless you isolate the process externally.

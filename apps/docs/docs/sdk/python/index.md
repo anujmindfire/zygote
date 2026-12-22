@@ -7,16 +7,16 @@ slug: /sdk/python
 
 # Python SDK (`zygote-harness`)
 
-The Python SDK (`clients/python/`) provides a zero-dependency JSON-RPC 2.0 stdio client for connecting Python agents to `zyg record`, `zyg replay`, and `zyg verify`.
+The Python SDK (`clients/python/`) is a tiny, zero-dependency stdio JSON-RPC 2.0 client that connects your Python agents to `zyg record`, `zyg replay`, and `zyg verify`.
 
 ## Compatibility
 
-- **Runtime:** Python `>= 3.7` (zero third-party runtime dependencies; tested on Python 3.12+).
-- **Source build backend:** `setuptools >= 77.0.3` (PEP 639 SPDX license metadata; build host requires Python `>= 3.9`, while the built `py3-none-any` wheel installs on Python `>= 3.7`).
+- **Runtime:** Python `>= 3.7` (no third-party runtime dependencies; tested on Python 3.12+).
+- **Building from source:** `setuptools >= 77.0.3` (requires Python `>= 3.9` on the build machine, while the built wheel installs on Python `>= 3.7`).
 
-## Build and Install from a Local Wheel
+## Build and Install Locally
 
-Run from the repository root so `.venv` and `agents/` stay in the same working directory:
+Run these commands from the repository root so `.venv` and `agents/` stay in the same folder:
 
 ```bash
 python3 -m venv .venv
@@ -27,24 +27,22 @@ python -m build clients/python
 python -m pip install clients/python/dist/zygote_harness-0.1.0-py3-none-any.whl
 ```
 
-## Public API Reference
+## API Reference
 
-Imported from `zygote_harness`:
+Everything is exported from `zygote_harness`:
 
 - **`ZygoteClient(stdin=None, stdout=None)`**
-  - `handshake(version: int = 1) -> int` — Negotiates protocol version `1` (must be called before any other RPC).
-  - `effect(op: str, key: str, value: Optional[bytes] = None, actor: Optional[str] = None) -> bytes` — Records `value` (base64-encoded on the wire) during recording, or returns the recorded bytes during replay.
-  - `step(name: str, actor: Optional[str] = None, parent_id: Optional[int] = None) -> Dict[str, Any]` — Records or verifies a named step (supports multi-actor attribution and nested steps via `parent_id`).
-  - `close() -> None` — Marks the client closed and unblocks any pending request waiters.
-- **`HarnessError(code: int, message: str, data: Any = None)`** — Raised when the harness returns a JSON-RPC error object.
+  - `handshake(version: int = 1) -> int` — Negotiates protocol version `1`. Always call this first.
+  - `effect(op: str, key: str, value: Optional[bytes] = None, actor: Optional[str] = None) -> bytes` — Saves `value` during recording, or returns the recorded bytes during replay.
+  - `step(name: str, actor: Optional[str] = None, parent_id: Optional[int] = None) -> Dict[str, Any]` — Records or checks a named checkpoint (supports multi-actor runs and nested steps via `parent_id`).
+  - `close() -> None` — Cleanly closes the client and unblocks any waiting requests.
+- **`HarnessError(code: int, message: str, data: Any = None)`** — Raised when the harness returns a JSON-RPC error.
 
-### Limitations
+*(If your agent also needs `fs.read`, `fs.write`, `fs.list`, `input`, or `done`, you can send those standard JSON-RPC 2.0 lines directly over stdio alongside the SDK.)*
 
-- `ZygoteClient` currently exposes `handshake`, `effect`, `step`, and `close`. Extended harness methods (`fs.read`, `fs.write`, `fs.list`, `input`, `materialise`, `done`) are supported by the Go harness server over stdio JSON-RPC 2.0 and can be sent directly if needed.
+## Full Runnable Example
 
-## Complete Executable Example
-
-Save as `agents/py_agent.py`:
+Save this script as `agents/py_agent.py`:
 
 ```python
 import os
@@ -58,7 +56,7 @@ def main() -> None:
         version = client.handshake(1)
         assert version == 1
 
-        # Record a nondeterministic model call (substituted on replay).
+        # Record a nondeterministic model response (substituted on replay).
         key = os.environ.get("EFFECT_KEY", "plan-prompt")
         answer = client.effect("model", key, b"step-by-step plan", actor="planner")
 
@@ -66,7 +64,7 @@ def main() -> None:
         parent = client.step("plan", actor="planner")
         client.step("plan-detail", actor="planner", parent_id=1)
 
-        # Write diagnostic logs only to stderr (stdout is reserved for JSON-RPC).
+        # Always log to stderr — stdout is reserved for JSON-RPC frames.
         sys.stderr.write(f"Answer bytes: {answer.decode('utf-8')} (match={parent.get('match')})\n")
     except HarnessError as exc:
         sys.stderr.write(f"Harness error [{exc.code}]: {exc.message}\n")
@@ -79,7 +77,7 @@ if __name__ == "__main__":
     main()
 ```
 
-### Record, Replay & Trigger Divergence
+### Record, Replay & Catch Divergence
 
 ```bash
 mkdir -p workspace agents
@@ -90,7 +88,7 @@ zyg record --dir ./workspace --agent "$(pwd)/.venv/bin/python $(pwd)/agents/py_a
 # Replay (matches, exit 0)
 zyg replay py-run.zip --agent "$(pwd)/.venv/bin/python $(pwd)/agents/py_agent.py"
 
-# Trigger effect-mismatch divergence (exit 1)
+# Trigger an effect-mismatch divergence (exit 1)
 EFFECT_KEY="changed-prompt" \
   zyg replay py-run.zip --agent "$(pwd)/.venv/bin/python $(pwd)/agents/py_agent.py" --json
 ```

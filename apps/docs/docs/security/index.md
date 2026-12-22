@@ -7,62 +7,58 @@ slug: /security
 
 # Security
 
-Zygote takes security, isolation, and data integrity seriously. This page outlines how to report security issues and describes the defensive security practices engineered into the CLI, libraries, and MCP server.
+Zygote is built to fail closed whenever something looks unsafe — from accidental secret leaks to malformed archives and path traversal.
 
-## Reporting Security Vulnerabilities
+## Reporting Security Issues
 
-The Zygote team takes the security of our software seriously. If you discover a security vulnerability, please report it responsibly through private channels.
-
-**Do NOT report security vulnerabilities through public GitHub issues, discussions, or pull requests.**
+If you discover a security vulnerability, please report it privately rather than opening a public GitHub issue, discussion, or pull request.
 
 ### How to Report Privately
 
-Please follow the private disclosure process described in [SECURITY.md](https://github.com/mindfire-test/zygote/blob/main/SECURITY.md) rather than opening a public issue.
+Follow the private disclosure process in [SECURITY.md](https://github.com/mindfire-test/zygote/blob/main/SECURITY.md).
 
-### Information to Include
+### What to Include
 
-When reporting, please include:
-
-- A description of the vulnerability and its potential impact
-- Reproduction steps or minimal reproduction code
+- A brief description of the issue and its potential impact
+- Steps or a minimal script to reproduce it
 - Affected versions or commits
-- Suggested mitigation or fix (if available)
+- A suggested fix, if you have one
 
-Reports are reviewed and addressed promptly by maintainers. For non-security bugs, please use the standard public [issue tracker](https://github.com/mindfire-test/zygote/issues).
+For regular bugs, please open a standard [GitHub issue](https://github.com/mindfire-test/zygote/issues).
 
-## Security Practices
+## Built-In Security Safeguards
 
-- **Credential Isolation:** Environment variables containing bundle decryption credentials (`ZYG_IDENTITY_FILE`, `ZYG_PASSPHRASE_FILE`, and `ZYG_PASSPHRASE`) are stripped before launching child agent processes.
-- **Filesystem Confinement:** `materialise` RPCs are confined to `--dir` during `zyg record` and disabled during CLI `zyg replay` and `--continue-live`. All MCP tool paths are confined to `--root`, rejecting `..` traversal, NUL bytes, and symlinks at every path component.
-- **Bounded Archive Imports:** Bundle and multi-run archive readers enforce read-time byte limits, reject special files and zip-slip entries, and cap Zstandard decompression expansion to prevent zip and decompression bombs.
-- **Fail-Closed Redaction:** Bundle export scans files and effects against embedded secret rules and aborts if an unpermitted secret is detected.
-- **Harness Effect Substitution vs. Process Isolation:** During `zyg replay` and `zyg verify --corpus`, recorded harness effect RPCs are served from the bundle's journal rather than calling recorded upstream APIs. During `--continue-live`, steps `0..K` replay from the journal and steps `> K` record live. Zygote does **not** sandbox the child agent process from the host network or filesystem — direct network calls or host writes outside the harness still execute unless isolated externally (for example, via a container or network namespace).
+- **Credential Isolation:** Before launching your agent, Zygote strips `ZYG_IDENTITY_FILE`, `ZYG_PASSPHRASE_FILE`, and `ZYG_PASSPHRASE` from the child process environment so agent code cannot read your decryption keys.
+- **Filesystem Confinement:** `materialise` RPCs are confined to `--dir` during `zyg record` and turned off during CLI `zyg replay` and `--continue-live`. All MCP tool paths stay strictly inside `--root`, blocking `..` traversal, NUL bytes, and symlinks at every path segment.
+- **Bounded Archive Imports:** Bundle and multi-run readers enforce read-time byte limits, reject special files and zip-slip paths, and cap zstd decompression expansion to stop zip and decompression bombs.
+- **Fail-Closed Secret Redaction:** Before writing a bundle, Zygote scans files and effects against embedded secret rules and aborts export if an unpermitted secret is found.
+- **Harness Effect Substitution vs. Process Isolation:** During `zyg replay` and `zyg verify --corpus`, recorded harness effect RPCs are served from the bundle's journal instead of calling recorded upstream APIs. During `--continue-live`, steps `0..K` replay from the journal and steps `> K` record live. Zygote does **not** sandbox the child agent process from the host network or filesystem — direct network calls or host writes outside the harness still execute unless you isolate the process externally (for example, in a container or network namespace).
 
 ## Integrity, Authenticity & Confidentiality
 
-| Property | Mechanism in Zygote | What It Proves / Protects |
+| Property | How Zygote handles it | What it protects |
 |---|---|---|
-| **Integrity (unsigned)** | BLAKE3 content-addressed object hashes + Merkle tree verification (`zyg verify`) | Detects corruption of any stored file blob, Merkle tree, spilled effect (`> 32 KiB`), or step root hash. Note: unsigned inline effect values (`<= 32 KiB` stored inline in `trace.json`) are not independently content-addressed; use `--sign` / `--verify-key` to detect manifest tampering. |
-| **Authenticity & full manifest integrity** | Detached Ed25519 signature (`signature` entry) over RFC 8785 canonical `trace.json` (`--sign`, `--verify-key`) | Cryptographically proves the entire manifest (including inline effect values, step hashes, and metadata) was produced by the signing key holder and has not been modified |
-| **Confidentiality** | `age` X25519 recipient or scrypt passphrase encryption (`--encrypt`) | Prevents unauthorized parties from reading prompts, code, or effects |
+| **Integrity (unsigned)** | BLAKE3 object hashes + Merkle tree verification (`zyg verify`) | Catches corruption of any stored file blob, Merkle tree, spilled effect (`> 32 KiB`), or step root hash. Note: unsigned inline effect values (`<= 32 KiB` inside `trace.json`) are not independently content-addressed — use `--sign` / `--verify-key` to detect manifest tampering. |
+| **Authenticity & full manifest integrity** | Detached Ed25519 signature (`signature` entry) over RFC 8785 canonical `trace.json` (`--sign`, `--verify-key`) | Cryptographically proves the entire manifest (including inline effect values, step hashes, and metadata) came from the signing key holder and wasn't modified |
+| **Confidentiality** | `age` X25519 recipient or scrypt passphrase encryption (`--encrypt`) | Keeps prompts, source code, and effects private |
 
 ## Secret Detection & Redaction
 
-Before exporting a bundle, Zygote scans all files (including CDC-chunked files) and effects using 7 embedded rules (`internal/redact/rules.toml`):
+Before exporting a bundle, Zygote scans all files (including chunked files) and effects against 7 built-in rules (`internal/redact/rules.toml`):
 
 1. `aws-access-token`
 2. `stripe-secret-key`
-3. `rsa-private-key` (full PEM block: RSA, EC, DSA, OPENSSH, ENCRYPTED)
-4. `pgp-private-key` (full PGP private key block)
+3. `rsa-private-key` (PEM private key blocks: RSA, EC, DSA, OPENSSH, ENCRYPTED)
+4. `pgp-private-key` (full PGP private key blocks)
 5. `github-pat`
 6. `anthropic-api-key`
 7. `openai-api-key`
 
-Action precedence is always `block > digest-only > redact`, regardless of match offset.
+When multiple rules match, the strictest action always wins: `block > digest-only > redact > ignore`.
 
-### Policy Configuration (`.zygote/redact.yaml`)
+### Configuring a Policy (`.zygote/redact.yaml`)
 
-Default policy path: `<dir>/.zygote/redact.yaml` (override with `--policy`). Invalid actions or invalid glob patterns fail closed at load time.
+By default, Zygote reads `<dir>/.zygote/redact.yaml` (override with `--policy`). Invalid actions or glob patterns fail closed when loading the policy.
 
 ```yaml
 rules:
@@ -75,12 +71,12 @@ rules:
 ```
 
 Supported actions:
-- `block` (default): Abort export immediately.
-- `redact`: Replace matched secret spans (including overlapping findings) with `***`.
-- `digest-only`: Strip raw file content while keeping digest and metadata integrity.
-- `ignore`: Allow the matched finding without modification.
+- `block` *(default)*: Stop export right away.
+- `redact`: Replace matched secret spans (including overlapping matches) with `***`.
+- `digest-only`: Strip raw file contents while preserving digest and metadata integrity.
+- `ignore`: Allow the match without changing it.
 
-Post-process an existing bundle:
+You can also redact an existing bundle after the fact:
 
 ```bash
 zyg redact raw.zip --policy .zygote/redact.yaml -o clean.zip
@@ -90,7 +86,7 @@ zyg redact raw.zip --policy .zygote/redact.yaml -o clean.zip
 
 ### Passphrase Encryption
 
-Store passphrases in a `0600` file referenced by `ZYG_PASSPHRASE_FILE` rather than shell history:
+Keep passphrases in a `0600` file via `ZYG_PASSPHRASE_FILE` instead of typing them into shell history:
 
 ```bash
 printf 'example-test-passphrase\n' > /tmp/pass.txt
@@ -103,7 +99,7 @@ ZYG_PASSPHRASE_FILE=/tmp/pass.txt \
 ZYG_PASSPHRASE_FILE=/tmp/pass.txt zyg verify encrypted.zip
 ```
 
-### X25519 Recipient Encryption
+### X25519 Public-Key Encryption
 
 ```bash
 age-keygen -o identity.key
@@ -118,9 +114,9 @@ zyg verify encrypted.zip --identity-file identity.key
 
 ## Ed25519 Signing & Verification
 
-`zyg` loads raw Ed25519 key files:
-- Private key (`--key`): raw 64-byte Ed25519 private key or 32-byte seed.
-- Public key (`--verify-key`): raw 32-byte Ed25519 public key.
+`zyg` uses raw Ed25519 key files:
+- Private key (`--key`): raw 32-byte seed or 64-byte private key.
+- Public key (`--verify-key`): raw 32-byte public key.
 
 ```bash
 openssl genpkey -algorithm ED25519 -outform DER 2>/dev/null | tail -c 32 > signing.key

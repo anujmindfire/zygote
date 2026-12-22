@@ -6,21 +6,21 @@ sidebar_label: Recording & Inspecting
 
 # Recording and Inspecting Runs
 
-This guide covers recording agent runs, handling working directories correctly, inspecting steps and effects, diffing snapshots, and materializing recorded worlds.
+This guide walks through recording an agent run, inspecting its steps and effects, comparing snapshots, and restoring a recorded step back to disk.
 
-## Prerequisites
+## Before You Start
 
-- `zyg` installed and available on `PATH`
-- A workspace directory (`--dir`) and an agent command that speaks the Zygote JSON-RPC 2.0 stdio harness
+- `zyg` is installed and available on your `PATH`.
+- You have a workspace folder (`--dir`) and an agent command that speaks Zygote's stdio JSON-RPC 2.0 protocol.
 
-## Agent Working-Directory Behavior
+## Quick Note on Working Directories
 
-| Command | Agent working directory | Recommended `--agent` path |
+| Command | Where `--agent` runs | Tip |
 |---|---|---|
-| `zyg record --dir ./workspace` | `./workspace` | Absolute path if outside `./workspace` |
-| `zyg replay run.zip` | Caller's current working directory | Absolute path (works identically in both `record` and `replay`) |
+| `zyg record --dir ./workspace` | Inside `./workspace` | Pass an absolute path if your agent lives outside `./workspace` |
+| `zyg replay run.zip` | Your current directory | Using `$(pwd)/agents/agent.py` works reliably for both commands |
 
-## Recording an Agent Run
+## Recording a Run (`zyg record`)
 
 ```bash
 zyg record \
@@ -29,20 +29,20 @@ zyg record \
   -o recordings/first-run.zip
 ```
 
-Optional recording flags:
+Handy optional flags:
 
-- `--compress`: Compress bundle objects with Zstandard (`zstd`).
-- `--auto-step`: Automatically derive steps from tool effects (`tool:*`).
-- `--sign --key signing.key`: Attach an Ed25519 signature (`signature` entry).
-- `--encrypt --recipient <age-pubkey>` or `--encrypt --passphrase`: Encrypt the output bundle with `age`.
+- `--compress`: Compress stored objects with Zstandard (`zstd`) to shrink bundle size.
+- `--auto-step`: Automatically create step checkpoints from tool effects (`tool:*`).
+- `--sign --key signing.key`: Sign the bundle with an Ed25519 key (stored in the `signature` entry).
+- `--encrypt --recipient <age-pubkey>` or `--encrypt --passphrase`: Encrypt the bundle with `age`.
 
 ## Listing Steps (`zyg steps`)
+
+See every checkpoint recorded in a bundle along with its BLAKE3 root hash and effect count:
 
 ```bash
 zyg steps recordings/first-run.zip
 ```
-
-Example output:
 
 ```text
 0	init	a3c9e1...	(0 effects)
@@ -53,25 +53,23 @@ Example output:
 ## Inspecting Metadata & Effects (`zyg inspect`)
 
 ```bash
-# Print bundle metadata (recording metadata map, including continuation provenance when present)
+# View recording metadata (including continuation info if present)
 zyg inspect recordings/first-run.zip --meta
 
-# Print the recorded effect journal
+# View every recorded effect in order
 zyg inspect recordings/first-run.zip --effects
 
-# Verify detached Ed25519 signature while inspecting
+# Verify a signed bundle while inspecting it
 zyg inspect recordings/first-run.zip --meta --effects --verify-key signing.pub
 ```
 
-## Comparing Filesystem Snapshots (`zyg diff`)
+## Comparing Two Steps (`zyg diff`)
 
-Compare any two step indices to see `[ADDED]`, `[MODIFIED]`, and `[DELETED]` paths:
+Compare any two steps to see which files were `[ADDED]`, `[MODIFIED]`, or `[DELETED]`:
 
 ```bash
 zyg diff recordings/first-run.zip 0 2
 ```
-
-Example output:
 
 ```text
 [ADDED]    report.txt
@@ -79,18 +77,18 @@ Example output:
 [DELETED]  tmp/old.txt
 ```
 
-## Materializing a Snapshot (`zyg fork`)
+## Restoring a Snapshot to Disk (`zyg fork`)
 
-Restore the recorded files of any step into a **new or empty** target directory:
+Restore the files from any recorded step into a **new or empty** folder:
 
 ```bash
 zyg fork recordings/first-run.zip 1 --into ./restored-step-1
 ls -la ./restored-step-1
 ```
 
-`zyg fork` writes recorded files with their recorded permissions and rejects path traversal and symlink escapes. Always target a new or empty directory: `source/localdir.Apply` writes the snapshot's files without deleting unrelated pre-existing files or resetting the file modes of pre-existing files in a populated directory.
+`zyg fork` writes recorded files with their recorded permissions and blocks path traversal or symlink escapes. Always point `--into` at a new or empty directory — writing into an already populated folder leaves unrelated existing files in place and won't reset their existing permissions.
 
-## Troubleshooting
+## Common Gotchas
 
-- **`No such file or directory` for agent script during `zyg record`:** You passed a relative path to `--agent` while `--dir` pointed elsewhere. Use `"$(pwd)/path/to/agent.py"`.
-- **Partial recording saved on agent crash or `SIGINT`/`SIGTERM`:** `zyg record` captures a partial recording on interrupt or agent error (NFR-3.6) and exits with code `3`.
+- **`No such file or directory` during `zyg record`:** You likely passed a relative script path while `--dir` pointed somewhere else. Switch to `"$(pwd)/path/to/agent.py"`.
+- **Agent crashed or interrupted (`Ctrl+C`):** `zyg record` still saves a partial bundle before exiting with code `3`, so you can inspect what happened right up to the crash.
