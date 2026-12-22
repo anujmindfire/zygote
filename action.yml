@@ -1,6 +1,6 @@
 name: zyg verify
 description: Replay a committed corpus of Zygote recordings against your agent and comment the first diverging step on the pull request.
-author: mindfire-test
+author: mindfiredigital
 branding:
   icon: check-circle
   color: green

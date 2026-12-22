@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/mindfire-test/zygote/trace"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/trace"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 func benchmarkBundleExport(b *testing.B, compress bool, filename string) {

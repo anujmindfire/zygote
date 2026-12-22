@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mindfire-test/zygote/journal"
+	"github.com/mindfiredigital/zygote/journal"
 )
 
 func TestValidateChunks(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"encoding/hex"
 	"fmt"
 
-	"github.com/mindfire-test/zygote/trace"
+	"github.com/mindfiredigital/zygote/trace"
 )
 
 // ProtocolVersion is the supported JSON-RPC harness protocol version.

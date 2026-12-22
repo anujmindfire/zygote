@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 func naiveWalkFiles(t *testing.T, w *vfs.World) map[string][]byte {

@@ -8,7 +8,7 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 func TestCDCOneLineEditDeduplicatesChunks(t *testing.T) {

@@ -10,11 +10,11 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/mindfire-test/zygote/harness"
-	"github.com/mindfire-test/zygote/internal/redact"
-	"github.com/mindfire-test/zygote/journal"
-	"github.com/mindfire-test/zygote/trace"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/harness"
+	"github.com/mindfiredigital/zygote/internal/redact"
+	"github.com/mindfiredigital/zygote/journal"
+	"github.com/mindfiredigital/zygote/trace"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 type continueOutput struct {

@@ -3,8 +3,8 @@ package main
 import (
 	"encoding/json"
 
-	"github.com/mindfire-test/zygote/trace"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/trace"
+	"github.com/mindfiredigital/zygote/vfs"
 	"github.com/spf13/cobra"
 )
 

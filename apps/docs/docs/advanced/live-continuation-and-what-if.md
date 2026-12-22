@@ -6,11 +6,11 @@ sidebar_label: Live Continuation & What-If
 
 # Live Continuation & What-If Replay
 
-Zygote supports two advanced replay workflows: **partial replay with live continuation** (FR-5.10) and **in-memory what-if effect substitution** (FR-5.7).
+Once you have a recording, you don't just have to replay it passively — you can **branch a live run** from any checkpoint or **test a counterfactual answer** in memory.
 
-## Partial Replay with Live Continuation
+## Live Continuation (`--until` + `--continue-live`)
 
-Live continuation replays and verifies recorded steps `0..K`, then seamlessly transitions to live recording from step `K` onwards into a **new** bundle without modifying the original bundle.
+Live continuation replays and verifies steps `0..K`, then seamlessly switches your agent into live recording mode from step `K` onward, saving the result into a **new** bundle while leaving the original untouched.
 
 ```mermaid
 sequenceDiagram
@@ -30,7 +30,7 @@ sequenceDiagram
     Live-->>Harness: Export continued-run.zip (original untouched)
 ```
 
-### Command
+### Example Command
 
 ```bash
 TEST_OUTPUT="New report from live continuation" \
@@ -42,15 +42,13 @@ zyg replay recordings/first-run.zip \
   --json
 ```
 
-### Behavior & Guarantees
+### How It Works
 
-- **Prefix verification:** Every step and effect up to `--until K` is replayed and verified. If divergence occurs before step `K`, Zygote exits with code `1` and writes **no** output bundle.
-- **Checkpoint preservation:** At step `K`, the live `vfs.World` is forked from the verified snapshot at step `K`. Subsequent `fs.read` and `fs.list` calls observe the exact checkpoint filesystem state, and new `fs.write` / `input` / `effect` / `step` calls are recorded into the output bundle.
-- **Full extended harness support:** `fs.read`, `fs.write`, `fs.list`, `input`, `done`, streamed chunk effects, and actor/nested steps work across both phases.
-- **Fail-closed materialisation:** During CLI `--continue-live`, `materialise` RPCs fail closed because no host materialisation root is configured (`NFR-4.1`).
-- **Original bundle immutability:** `-o` must resolve to a distinct output file (relative/absolute aliases, normalized paths, symlinks, symlinked parent directories, and hard links pointing to the input bundle are rejected with exit `3` before opening or modifying the file).
-- **Provenance metadata:** The new bundle records `continued_from_bundle` and `continued_from_step` in `trace.json` metadata.
-- **Redaction & encryption:** Applies `--policy` (default `.zygote/redact.yaml`, fail-closed) and optional `--encrypt` flags before writing `-o`.
+- **Verified prefix:** Every step and effect up to `--until K` is replayed and checked. If anything diverges before step `K`, Zygote exits `1` and writes no output file.
+- **Exact checkpoint handoff:** At step `K`, Zygote forks the workspace snapshot at step `K` and switches to live recording. Any `fs.read` or `fs.list` sees the exact checkpoint state, and new writes, effects, and steps are recorded into the new bundle.
+- **Full harness support:** `fs.read`, `fs.write`, `fs.list`, `input`, `done`, streamed chunks, and multi-actor/nested steps all work across both phases.
+- **Safe by default:** `materialise` RPCs are disabled during CLI live continuation, and `-o` must resolve to a different file than the input bundle (relative/absolute aliases, normalized paths, symlinks, symlinked parent directories, and hard links pointing to the input bundle are rejected with exit `3`).
+- **Provenance & security:** The new bundle records `continued_from_bundle` and `continued_from_step` in `trace.json` metadata, and applies `.zygote/redact.yaml` and optional `--encrypt` flags before saving.
 
 ### JSON Output (`--json`)
 
@@ -63,7 +61,7 @@ zyg replay recordings/first-run.zip \
 }
 ```
 
-Verify and replay the continued bundle deterministically:
+You can verify and replay the continued bundle just like any other recording:
 
 ```bash
 zyg verify recordings/continued-run.zip
@@ -73,7 +71,7 @@ TEST_OUTPUT="New report from live continuation" \
 
 ## What-If Replay (`--substitute`)
 
-Test how your agent reacts to an alternative recorded effect without editing the bundle on disk:
+Want to see how your agent reacts if one model or tool call had returned something else? Use `--substitute <seq>=<file>` to replace that effect's bytes **strictly in memory**:
 
 ```bash
 printf 'Counterfactual model answer' > /tmp/alt-answer.txt
@@ -84,6 +82,6 @@ zyg replay recordings/first-run.zip \
   --json
 ```
 
-- `--substitute <seq>=<file>` replaces the recorded bytes of effect sequence `<seq>` **strictly in memory**; the original bundle is never modified.
-- Because the agent receives different bytes, downstream filesystem state typically changes and surfaces as a `world-mismatch` divergence (exit `1`), showing the exact step impacted by the counterfactual answer.
-- Invalid syntax (missing `=`, negative `<seq>`, unreadable `<file>`) fails closed with exit code `3`.
+- Your original bundle is never modified on disk.
+- Because the agent receives different bytes, downstream file writes usually change and show up as a `world-mismatch` (exit `1`), pinpointing the exact step affected by the counterfactual answer.
+- Invalid arguments (missing `=`, negative sequence number, or unreadable file) exit with code `3`.

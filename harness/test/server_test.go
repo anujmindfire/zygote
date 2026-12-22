@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mindfire-test/zygote/harness"
-	"github.com/mindfire-test/zygote/trace"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/harness"
+	"github.com/mindfiredigital/zygote/trace"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 type mockHandler struct {

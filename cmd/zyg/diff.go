@@ -3,7 +3,7 @@ package main
 import (
 	"strconv"
 
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/vfs"
 	"github.com/spf13/cobra"
 )
 

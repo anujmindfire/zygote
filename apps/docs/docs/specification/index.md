@@ -7,26 +7,25 @@ slug: /specification
 
 # Bundle & Protocol Specification (`spec/v1`)
 
-The canonical, normative specification for Zygote's binary tree encoding, `trace.json` manifest schema, bundle layout, harness JSON-RPC protocol, divergence taxonomy, and CLI exit codes lives in the repository under `spec/v1/`:
+Zygote's file formats and protocol are openly specified so other tools can read, verify, or produce compatible bundles. You can find the full specification and test vectors in the repository:
 
-- **Normative Specification:** [spec/v1/SPEC.md](https://github.com/mindfire-test/zygote/blob/main/spec/v1/SPEC.md) (CC-BY-4.0)
-- **JSON Schema:** [spec/v1/schema.json](https://github.com/mindfire-test/zygote/blob/main/spec/v1/schema.json)
-- **Conformance Suite:** [spec/conformance/](https://github.com/mindfire-test/zygote/tree/main/spec/conformance) (`make conformance`)
+- **Normative Specification:** [spec/v1/SPEC.md](https://github.com/mindfiredigital/zygote/blob/main/spec/v1/SPEC.md) (CC-BY-4.0)
+- **JSON Schema:** [spec/v1/schema.json](https://github.com/mindfiredigital/zygote/blob/main/spec/v1/schema.json)
+- **Conformance Suite:** [spec/conformance/](https://github.com/mindfiredigital/zygote/tree/main/spec/conformance) (`make conformance`)
 
 ## Single-Run Bundle Layout
 
 ```text
 run.zip
-├── trace.json                 # Recording manifest (version, meta, steps, effects, fidelity)
+├── trace.json                 # Run metadata, step checkpoints, effect journal, fidelity
 ├── signature                  # Optional detached Ed25519 signature over RFC 8785 canonical manifest
 └── objects/
-    └── <64-hex blake3 hash>   # Blobs, canonical Merkle trees, CDC manifests, spilled effects (> 32 KiB default)
+    └── <64-hex blake3 hash>   # File blobs, Merkle trees, CDC manifests, spilled effects (> 32 KiB default)
 ```
 
-- Effect values strictly larger than `trace.DefaultSpillThreshold` (`32 KiB`, configurable via `trace.WithSpillThreshold`; values `<= 32 KiB` remain inline in `trace.json`, negative disables spilling) are stored in `objects/` and referenced via `value_ref` / `value_size`.
-
-- When encrypted with `age`, the entire `.zip` stream is wrapped in an `age` envelope (header `age-encryption.org/v1`).
-- When compressed with `--compress`, individual objects under `objects/` are zstd-compressed and transparently verified against their uncompressed BLAKE3 hash on import.
+- **Effect spilling:** Effect values larger than `32 KiB` (`trace.DefaultSpillThreshold`, configurable via `trace.WithSpillThreshold`) are stored in `objects/` and referenced by `value_ref` and `value_size`. Smaller values (`<= 32 KiB`) stay inline in `trace.json`.
+- **Encryption:** When `--encrypt` is used, the entire `.zip` stream is wrapped in an `age` envelope (`age-encryption.org/v1`).
+- **Compression:** When `--compress` is used, individual objects under `objects/` are zstd-compressed and verified against their uncompressed BLAKE3 hashes on import.
 
 ## Multi-Run Archive Layout (`zyg merge`)
 
@@ -34,20 +33,18 @@ run.zip
 corpus.zip
 ├── runs.json                  # {"version":1,"format":"zygote-multi-run","runs":[...]}
 ├── runs/
-│   ├── <run-a>/trace.json     # Exact original trace.json bytes
+│   ├── <run-a>/trace.json     # Original trace.json for each run
 │   └── <run-b>/trace.json
 └── objects/
-    └── <64-hex blake3 hash>   # Deduplicated object store shared across all runs
+    └── <64-hex blake3 hash>   # Deduplicated objects shared across all runs
 ```
 
-There is intentionally no top-level `trace.json` in a multi-run archive so single-run readers fail closed rather than misreading the archive.
+Multi-run archives intentionally omit a top-level `trace.json` so single-run commands fail safely instead of misreading the archive.
 
-## Conformance Verification
-
-Run the standalone format and adapter conformance suite locally:
+## Running the Conformance Suite
 
 ```bash
 make conformance
 ```
 
-This validates canonical tree vectors, valid/corrupt/missing/traversal bundles, recording verdicts, harness transcripts, standalone bundle reader compatibility, and `localdir` adapter conformance.
+This checks canonical tree encoding, valid and corrupt bundle handling, divergence verdicts, harness transcripts, standalone bundle reading, and `localdir` adapter behavior.

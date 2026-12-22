@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"filippo.io/age"
-	"github.com/mindfire-test/zygote/trace"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/trace"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 const plantedPrompt = "PLANTED-PROMPT-7f3a9c"

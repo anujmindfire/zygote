@@ -1,12 +1,12 @@
 # zygote-harness (Python)
 
-Python client for the [Zygote](https://github.com/mindfire-test/zygote) JSON-RPC 2.0 stdio harness.
+Python client for the [Zygote](https://github.com/mindfiredigital/zygote) JSON-RPC 2.0 stdio harness.
 Record nondeterministic agent effects once, replay them deterministically offline, and detect divergence at the exact step.
 
 ## Requirements
 
 - **Runtime:** Python `>= 3.7` (zero external dependencies; tested on Python 3.12+)
-- **CLI:** `zyg` binary from the [Zygote repository](https://github.com/mindfire-test/zygote)
+- **CLI:** `zyg` binary from the [Zygote repository](https://github.com/mindfiredigital/zygote)
 
 ## Installation
 
@@ -77,9 +77,10 @@ zyg verify run.zip
 
 ## Links
 
-- Repository: https://github.com/mindfire-test/zygote
-- Format & Harness Specification: https://github.com/mindfire-test/zygote/blob/main/spec/v1/SPEC.md
-- Issue Tracker: https://github.com/mindfire-test/zygote/issues
+- Documentation: https://mindfiredigital.github.io/zygote/docs/sdk/python
+- Repository: https://github.com/mindfiredigital/zygote
+- Format & Harness Specification: https://github.com/mindfiredigital/zygote/blob/main/spec/v1/SPEC.md
+- Issue Tracker: https://github.com/mindfiredigital/zygote/issues
 
 ## License
 

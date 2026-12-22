@@ -6,26 +6,23 @@ sidebar_label: Replay & Divergence
 
 # Replay and Divergence Detection
 
-`zyg replay` re-executes your agent against a recorded bundle by substituting recorded harness effects from the bundle's journal and verifying each step's world hash against the recorded Merkle root. Zygote does not automatically sandbox the agent process from the host network — direct network calls that bypass the harness can still execute unless you enforce network isolation externally (for example, in a network-isolated container or namespace).
+`zyg replay` re-runs your agent against a saved bundle, handing back the recorded harness effects from the journal and checking each step's workspace hash against the recorded BLAKE3 root.
 
-## Prerequisites
+Keep in mind that Zygote does not sandbox your agent process from the host network — direct network calls that bypass the harness can still run unless you isolate the process externally (for example, inside a container or network namespace).
 
-- A valid recording bundle (`run.zip`)
-- The agent command to execute (`--agent`)
-
-## Basic Deterministic Replay
+## Basic Replay
 
 ```bash
 zyg replay recordings/first-run.zip --agent "python3 $(pwd)/agents/agent.py"
 ```
 
-Expected output when all steps match (exit code `0`):
+When every step matches, Zygote exits `0`:
 
 ```text
 Replay matched all steps perfectly.
 ```
 
-Verify a signed bundle before replaying:
+To verify a bundle's Ed25519 signature before replaying:
 
 ```bash
 zyg replay recordings/first-run.zip \
@@ -33,9 +30,9 @@ zyg replay recordings/first-run.zip \
   --verify-key signing.pub
 ```
 
-## Structured JSON Output (`--json`)
+## Machine-Readable JSON Output (`--json`)
 
-Use `--json` for machine-readable CI or tool integration:
+Add `--json` when calling `zyg replay` from scripts or CI:
 
 ```bash
 zyg replay recordings/first-run.zip \
@@ -43,7 +40,7 @@ zyg replay recordings/first-run.zip \
   --json
 ```
 
-### Match response (exit code `0`)
+### Match (exit code `0`)
 
 ```json
 {
@@ -51,7 +48,7 @@ zyg replay recordings/first-run.zip \
 }
 ```
 
-### Divergence response (exit code `1`)
+### Divergence (exit code `1`)
 
 ```json
 {
@@ -62,7 +59,7 @@ zyg replay recordings/first-run.zip \
 }
 ```
 
-### Error / invalid bundle response (exit code `2` or `3`)
+### Error or invalid bundle (exit code `2` or `3`)
 
 ```json
 {
@@ -71,18 +68,18 @@ zyg replay recordings/first-run.zip \
 }
 ```
 
-## Exit Code Contract
+## Exit Codes
 
-| Exit Code | Meaning |
+| Exit Code | What it means |
 |---|---|
-| `0` | All steps matched (or continued live successfully) |
+| `0` | Everything matched (or live continuation succeeded) |
 | `1` | Divergence detected (`world-mismatch`, `effect-mismatch`, `step-mismatch`, `exhausted`) |
 | `2` | Invalid, corrupt, undecryptable, or signature-failed bundle (or out-of-range `--until` step) |
-| `3` | CLI usage error, missing `--agent`, agent failed/exited non-zero, or harness protocol error |
+| `3` | CLI usage error, missing `--agent`, agent failed/crashed, or harness protocol error |
 
-## Troubleshooting
+## Reading Divergence Results
 
-- **Exit code `1` with `effect-mismatch`:** The agent requested a different `(op, key)` than recorded. Inspect the recorded sequence with `zyg inspect run.zip --effects`.
-- **Exit code `1` with `world-mismatch`:** The agent received identical effects but produced different filesystem state. Use `zyg diff` or `zyg fork` to inspect the recorded snapshot.
-- **Exit code `2` on encrypted bundle:** Pass `--identity-file <key>` (or `ZYG_IDENTITY_FILE`) or set `ZYG_PASSPHRASE_FILE` / `ZYG_PASSPHRASE`.
-- **Exit code `3` with `handshake required`:** The agent sent an RPC before completing `{"method": "handshake", "params": {"version": 1}}`.
+- **`effect-mismatch` (exit `1`):** Your agent asked for a different `(op, key)` than recorded. Check the recorded sequence with `zyg inspect run.zip --effects`.
+- **`world-mismatch` (exit `1`):** Your agent got the exact same recorded answers, but wrote different files. Inspect the recorded files with `zyg diff` or `zyg fork`.
+- **Encrypted bundle failed (exit `2`):** Provide `--identity-file <key>` (`ZYG_IDENTITY_FILE`) or `ZYG_PASSPHRASE_FILE` / `ZYG_PASSPHRASE`.
+- **`handshake required` (exit `3`):** Your agent sent another RPC before completing `{"method": "handshake", "params": {"version": 1}}`.

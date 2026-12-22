@@ -11,8 +11,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/mindfire-test/zygote/journal"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/journal"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 // RunRecorder orchestrates the agent's live filesystem (World) and its

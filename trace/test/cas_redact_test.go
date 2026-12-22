@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mindfire-test/zygote/internal/redact"
-	"github.com/mindfire-test/zygote/trace"
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/internal/redact"
+	"github.com/mindfiredigital/zygote/trace"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 const leakedKey = "AKIAIOSFODNN7EXAMPLE" //nolint:gosec

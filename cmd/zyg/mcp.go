@@ -7,7 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	zmcp "github.com/mindfire-test/zygote/mcp"
+	zmcp "github.com/mindfiredigital/zygote/mcp"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 )

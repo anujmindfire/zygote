@@ -14,7 +14,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mindfire-test/zygote/vfs"
+	"github.com/mindfiredigital/zygote/vfs"
 )
 
 // Multi-run archive layout (zip). A multi-run archive holds several recordings that share one object store:

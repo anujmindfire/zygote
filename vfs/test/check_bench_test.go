@@ -87,7 +87,7 @@ func TestCheckBenchScriptEnforcesSRSP99Thresholds(t *testing.T) {
 		{
 			name: "failed_benchmark_command_must_fail",
 			mutate: func(s string) string {
-				return s + "\nFAIL\tgithub.com/mindfire-test/zygote/vfs/test\t0.1s\n"
+				return s + "\nFAIL\tgithub.com/mindfiredigital/zygote/vfs/test\t0.1s\n"
 			},
 			wantErr: "BENCHMARK COMMAND FAILED",
 		},

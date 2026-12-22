@@ -7,11 +7,11 @@ slug: /examples
 
 # Practical Examples
 
-Every example below is executable against `zyg` and uses synthetic values only.
+Every example below is ready to copy, paste, and run against `zyg` using safe synthetic data.
 
-## Prerequisites: Create Sample Workspace & Agent
+## Step 0: Create the Sample Workspace & Agent
 
-Run these commands in an empty working directory to create the sample `workspace/`, `recordings/`, and `agents/agent.py` used by all examples below:
+Start in a fresh directory to create `workspace/`, `recordings/`, and `agents/agent.py` used by all examples on this page:
 
 ```bash
 mkdir -p workspace recordings agents
@@ -42,20 +42,20 @@ rpc("done", {}, 5)
 EOF
 ```
 
-## 1. Basic Recording, Replay & Divergence
+## 1. Record, Replay & Catch Divergence
 
 ```bash
-# Record (agent uses absolute path because cwd is --dir)
+# Record (use an absolute path for --agent because cwd is --dir)
 zyg record --dir ./workspace --agent "python3 $(pwd)/agents/agent.py" -o recordings/run1.zip
 
-# Deterministic replay (recorded harness effects substituted, exit 0)
+# Replay deterministically (exit 0)
 zyg replay recordings/run1.zip --agent "python3 $(pwd)/agents/agent.py"
 
-# Trigger divergence (exit 1)
+# Trigger a divergence (exit 1)
 REPORT_OVERRIDE="changed" zyg replay recordings/run1.zip --agent "python3 $(pwd)/agents/agent.py" --json
 ```
 
-## 2. Inspect, Diff & Fork Snapshot Restoration
+## 2. Inspect, Diff & Restore a Snapshot
 
 ```bash
 zyg steps recordings/run1.zip
@@ -88,7 +88,7 @@ zyg replay recordings/run1.zip \
   --substitute 0=/tmp/alt.txt --json
 ```
 
-## 5. Multi-Run Corpus, Approvals & CI Regression Gate
+## 5. Multi-Run Corpus & Approvals
 
 ```bash
 zyg merge -o corpus.zip recordings/run1.zip recordings/continued.zip
@@ -116,7 +116,7 @@ rules:
 zyg redact recordings/run1.zip --policy workspace/.zygote/redact.yaml -o recordings/clean.zip
 ```
 
-## 7. Encrypted & Signed Recording Bundles
+## 7. Encrypted & Signed Bundles
 
 ```bash
 # Passphrase encryption
@@ -134,9 +134,9 @@ zyg record --dir ./workspace --agent "python3 $(pwd)/agents/agent.py" \
 zyg verify recordings/signed.zip --verify-key /tmp/sign.pub
 ```
 
-## 8. Python SDK, TypeScript SDK, Cross-Language Replay & MCP
+## 8. SDKs, MCP & GitHub Actions
 
-- **Python SDK:** See the complete runnable agent in [Python SDK](/docs/sdk/python).
-- **TypeScript SDK & Cross-Language Replay:** See the JS, strict TS, and Python↔TS replay commands in [TypeScript SDK](/docs/sdk/typescript).
-- **MCP Integration:** See the 10-tool Python MCP client walkthrough in [MCP Integration](/docs/mcp).
-- **GitHub Actions:** See the PR verification workflow in [Features — Corpus Verification and Approvals](/docs/features#corpus-verification-and-approvals) and [examples/github-action/zyg-verify.yml](https://github.com/mindfire-test/zygote/blob/main/examples/github-action/zyg-verify.yml).
+- **Python SDK:** Full runnable example in [Python SDK](/docs/sdk/python).
+- **TypeScript SDK & Cross-Language Replay:** JS, strict TS, and Python↔TS replay in [TypeScript SDK](/docs/sdk/typescript).
+- **MCP Server:** 10-tool Python MCP client walkthrough in [MCP Integration](/docs/mcp).
+- **GitHub Actions:** Ready-to-use PR workflow in [Corpus, Approvals & CI/CD](/docs/advanced/corpus-approvals-and-ci) and [examples/github-action/zyg-verify.yml](https://github.com/mindfiredigital/zygote/blob/main/examples/github-action/zyg-verify.yml).

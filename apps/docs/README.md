@@ -1,6 +1,6 @@
 # Zygote Documentation (`apps/docs`)
 
-Docusaurus v3 documentation website for [Zygote](https://github.com/mindfire-test/zygote).
+Docusaurus v3 documentation website for [Zygote](https://github.com/mindfiredigital/zygote), published at [https://mindfiredigital.github.io/zygote/](https://mindfiredigital.github.io/zygote/).
 
 ## Commands
 
@@ -16,4 +16,4 @@ npm run serve       # Serve the production build locally
 
 ## Configuration
 
-Repository organization and GitHub Pages settings are defined at the top of `docusaurus.config.ts` (`ORG` and `REPO`) for straightforward promotion between forks and upstream repositories.
+Repository organization and GitHub Pages settings are defined at the top of `docusaurus.config.ts` (`SITE_OWNER`, `REPO_OWNER`, and `REPO`, defaulting to `mindfiredigital` / `zygote`).

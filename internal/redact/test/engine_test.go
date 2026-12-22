@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mindfire-test/zygote/internal/redact"
+	"github.com/mindfiredigital/zygote/internal/redact"
 )
 
 func TestEngineRedact(t *testing.T) {
